@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUpCircle, Menu, X } from 'lucide-react'
 import { EaseThemeToggle } from '@/components/EaseThemeToggle'
 import { CompactScrollArea } from '@/components/CompactScrollArea'
@@ -41,6 +41,8 @@ interface MobileNavbarProps {
   appVersion?: string
   updateAvailableVersion?: string | null
   onOpenUpdates?: () => void
+  menuOpen?: boolean
+  onMenuOpenChange?: (open: boolean) => void
 }
 
 /**
@@ -75,8 +77,54 @@ export function MobileNavbar({
   appVersion,
   updateAvailableVersion,
   onOpenUpdates,
+  menuOpen: controlledMenuOpen,
+  onMenuOpenChange,
 }: MobileNavbarProps) {
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [internalMenuOpen, setInternalMenuOpen] = useState(false)
+  const menuOpen = controlledMenuOpen ?? internalMenuOpen
+  const setMenuOpen = (next: boolean) => {
+    if (controlledMenuOpen === undefined) {
+      setInternalMenuOpen(next)
+    }
+    onMenuOpenChange?.(next)
+  }
+
+  // Smooth swipe-right-to-close touch gesture on the right-docked mobile drawer
+  const drawerDragRef = useRef<{ x: number; y: number; pointerId: number } | null>(null)
+  const [drawerDragX, setDrawerDragX] = useState(0)
+
+  const handleDrawerPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    drawerDragRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
+  }
+
+  const handleDrawerPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const start = drawerDragRef.current
+    if (!start || start.pointerId !== e.pointerId) return
+    const dx = e.clientX - start.x
+    const dy = e.clientY - start.y
+    if (dx > 12 && dx > Math.abs(dy) * 1.25) {
+      if (drawerDragX === 0) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId)
+        } catch {
+          /* ignore */
+        }
+      }
+      setDrawerDragX(Math.min(280, dx))
+    }
+  }
+
+  const handleDrawerPointerEnd = (e: React.PointerEvent<HTMLElement>) => {
+    const start = drawerDragRef.current
+    if (!start || start.pointerId !== e.pointerId) return
+    const dx = e.clientX - start.x
+    const dy = e.clientY - start.y
+    drawerDragRef.current = null
+    setDrawerDragX(0)
+    if (dx >= 56 && dx > Math.abs(dy) * 1.15) {
+      setMenuOpen(false)
+    }
+  }
 
   useEffect(() => {
     if (!menuOpen) return
@@ -174,7 +222,17 @@ export function MobileNavbar({
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-[min(82vw,300px)] flex-col border-l border-border bg-card shadow-2xl animate-dock-pop"
+            onPointerDown={handleDrawerPointerDown}
+            onPointerMove={handleDrawerPointerMove}
+            onPointerUp={handleDrawerPointerEnd}
+            onPointerCancel={handleDrawerPointerEnd}
+            style={{
+              transform: drawerDragX > 0 ? `translateX(${drawerDragX}px)` : undefined,
+            }}
+            className={cn(
+              'flex h-full w-[min(82vw,300px)] flex-col border-l border-border bg-card shadow-2xl animate-dock-pop',
+              drawerDragX === 0 && 'transition-transform duration-200 ease-out',
+            )}
           >
             {/* Drawer Header */}
             <div className="shrink-0 border-b border-border pt-[calc(var(--zuno-safe-top)+0.25rem)]">

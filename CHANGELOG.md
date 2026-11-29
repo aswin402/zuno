@@ -5,6 +5,26 @@ All notable changes to **Zuno** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.36] — 2026-11-29
+
+Fixed the Android Lock Screen playing-song media widget and added full Android system Back gesture and mobile touch gesture support.
+
+### Fixed
+- **Android Lock Screen Media Player Widget (`scripts/patch-android-project.py`)**:
+  - Upgraded the media notification channel to `zuno_media_playback_v2` with `NotificationManager.IMPORTANCE_DEFAULT` (silent, no sound/vibration/lights) and `Notification.VISIBILITY_PUBLIC` (deleting the old `IMPORTANCE_LOW` channel that Android 13–15 & OEM lock screens hide).
+  - Generated a dedicated crisp `24dp` status/media notification icon (`drawable/ic_stat_zuno.xml`) and enabled `setColorized(true)` on API 26+.
+  - Configured `MediaSession` with `setPlaybackToLocal(USAGE_MEDIA)`, `setSessionActivity(...)`, `setMediaButtonReceiver(...)`, full `DISPLAY_TITLE`/`DISPLAY_SUBTITLE`/`MEDIA_ID`/`ART`/`ALBUM_ART`/`DURATION` metadata, explicit `SystemClock.elapsedRealtime()` timestamps in `PlaybackState`, immediate `startForeground` handling on cold service start, and automatic `POST_NOTIFICATIONS` permission prompting when playback starts on Android 13+.
+- **Android System Gestures & Edge-to-Edge Insets (`scripts/patch-android-project.py`, `src/App.tsx`, `src/components/NowPlayingPanel.tsx`, `src/components/MobileDock.tsx`, `src/components/MobileNavbar.tsx`)**:
+  - Enabled `android:enableOnBackInvokedCallback="true"` and replaced deprecated `onBackPressed()` with an AndroidX `OnBackPressedCallback` registered atop `onBackPressedDispatcher` (above Tauri's default WebView history callback).
+  - Wired `window.__zunoHandleAndroidBack` so Android's edge-swipe Back gesture cleanly dismisses dialogs, search, slide-over menu, Now Playing queue sheet, full-screen Now Playing, and sub-pages in order before minimizing to the background (keeping music & lock screen controls active).
+  - Included `WindowInsetsCompat.Type.mandatorySystemGestures()` in `--zuno-inset-bottom` so Android's bottom gesture pill never overlaps dock/player controls, and reserved `28px` edge zones so in-app swipes never collide with Android edge-back gestures.
+
+### Added
+- **Native Mobile Touch Gestures (`src/components/NowPlayingPanel.tsx`, `src/components/MobileDock.tsx`, `src/components/MobileNavbar.tsx`)**:
+  - Swipe **down** on full-screen Now Playing to minimize it back to the mini player.
+  - Swipe **up** on the mobile mini player to expand Now Playing, and swipe **left / right** on the mini player to skip Next / Previous tracks.
+  - Swipe **right** on the mobile slide-over menu drawer to close it smoothly.
+
 ## [0.0.35] — 2026-11-28
 
 Major Android playback reliability overhaul — fixed silent playback after audio route changes / Doze, Play/Pause desyncs and double-toggles, seek deadlocks, and sluggish touch responsiveness on Android.

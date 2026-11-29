@@ -216,6 +216,8 @@ export default function App() {
   const [page, setPage] = useState<AppPage>('home')
   const [customizeSection, setCustomizeSection] = useState<string | null>(null)
   const [mobilePlayerOpen, setMobilePlayerOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const nowPlayingBackRef = useRef<(() => boolean) | null>(null)
   const [windowMaximized, setWindowMaximized] = useState(false)
   const [listCtx, setListCtx] = useState<ListContext>({ kind: 'all' })
   const mainScrollRef = useRef<HTMLDivElement | null>(null)
@@ -2910,6 +2912,94 @@ export default function App() {
     }
   }, [nativeAudio, desktopNative, applyNativeStatus])
 
+  // Register Android system edge-swipe Back gesture & hardware Back button handler
+  const androidBackStateRef = useRef({
+    deleteTarget,
+    createOpen,
+    foldersOpen,
+    updateDialogOpen,
+    searchOpen,
+    mobileMenuOpen,
+    mobilePlayerOpen,
+    page,
+    customizeSection,
+  })
+  androidBackStateRef.current = {
+    deleteTarget,
+    createOpen,
+    foldersOpen,
+    updateDialogOpen,
+    searchOpen,
+    mobileMenuOpen,
+    mobilePlayerOpen,
+    page,
+    customizeSection,
+  }
+
+  useEffect(() => {
+    if (!nativeAudio || desktopNative) return
+    const w = window as unknown as { __zunoHandleAndroidBack?: () => boolean }
+    w.__zunoHandleAndroidBack = () => {
+      const s = androidBackStateRef.current
+      if (s.deleteTarget) {
+        setDeleteTarget(null)
+        return true
+      }
+      if (s.createOpen) {
+        setCreateOpen(false)
+        return true
+      }
+      if (s.foldersOpen) {
+        setFoldersOpen(false)
+        return true
+      }
+      if (s.updateDialogOpen) {
+        setUpdateDialogOpen(false)
+        return true
+      }
+      if (s.searchOpen) {
+        setSearchOpen(false)
+        return true
+      }
+      if (s.mobileMenuOpen) {
+        setMobileMenuOpen(false)
+        return true
+      }
+      if (s.mobilePlayerOpen) {
+        if (nowPlayingBackRef.current?.()) {
+          return true
+        }
+        setMobilePlayerOpen(false)
+        return true
+      }
+      if (s.page === 'customize') {
+        if (s.customizeSection) {
+          setCustomizeSection(null)
+        } else {
+          setPage(lastNonCustomizePageRef.current)
+        }
+        return true
+      }
+      if (s.page === 'equalizer') {
+        setPage(lastNonEqPageRef.current)
+        return true
+      }
+      if (s.page === 'playlist') {
+        setPage('playlists')
+        return true
+      }
+      if (s.page !== 'home') {
+        setListCtx({ kind: 'all' })
+        setPage('home')
+        return true
+      }
+      return false
+    }
+    return () => {
+      delete w.__zunoHandleAndroidBack
+    }
+  }, [nativeAudio, desktopNative])
+
   const nowPlayingProps = {
     track: displayTrack,
     queueTracks,
@@ -3196,6 +3286,8 @@ export default function App() {
 
         <MobileNavbar
           page={page}
+          menuOpen={mobileMenuOpen}
+          onMenuOpenChange={setMobileMenuOpen}
           activePlaylistSlug={listCtx.kind === 'playlist' ? listCtx.slug : null}
           playlists={playlists}
           sourceCount={Math.max(1, sources.length)}
@@ -3532,6 +3624,8 @@ export default function App() {
           isBuffering={displayIsBuffering}
           appearance={appearance}
           onTogglePlay={handleTogglePlay}
+          onPrev={displayPrev}
+          onNext={displayNext}
           onReconnectRadio={handleReconnectRadio}
           onDisconnectRadio={handleDisconnectRadio}
           onToggleFavorite={displayToggleFavorite}
@@ -3591,6 +3685,7 @@ export default function App() {
             audioEl={audioRef.current}
             isMobileSheet
             onCloseMobile={() => setMobilePlayerOpen(false)}
+            backHandlerRef={nowPlayingBackRef}
             onEnsureAudioAttached={handleEnsureAudioAttached}
             onCycleVisualizer={() => {
               const order = [

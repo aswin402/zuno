@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import { LoaderCircle, Radio, RefreshCw, Square } from 'lucide-react'
 import { ArtworkTile } from '@/components/ArtworkTile'
 import { IconSwap, TextSwap } from '@/components/ui/motion'
@@ -21,6 +22,8 @@ interface MobileDockProps {
   isBuffering?: boolean
   appearance: AppearanceSettings
   onTogglePlay: () => void
+  onPrev?: () => void
+  onNext?: () => void
   onReconnectRadio?: () => void
   onDisconnectRadio?: () => void
   onToggleFavorite: () => void
@@ -45,6 +48,8 @@ export function MobileDock({
   isBuffering = false,
   appearance,
   onTogglePlay,
+  onPrev,
+  onNext,
   onReconnectRadio,
   onDisconnectRadio,
   onToggleFavorite,
@@ -100,6 +105,57 @@ export function MobileDock({
 
   const artistLabel = displayArtist(track)
 
+  // Touch gestures on the Mini-Player bar: swipe up -> expand Now Playing, swipe left/right -> Next/Prev
+  const miniGestureRef = useRef<{ x: number; y: number; pointerId: number; nearEdge: boolean } | null>(null)
+  const suppressClickRef = useRef(false)
+  const [miniOffset, setMiniOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+
+  const handleMiniPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 400
+    const nearEdge = e.clientX < 28 || e.clientX > vw - 28
+    miniGestureRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId, nearEdge }
+  }
+
+  const handleMiniPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = miniGestureRef.current
+    if (!start || start.pointerId !== e.pointerId) return
+    const dx = e.clientX - start.x
+    const dy = e.clientY - start.y
+    if (dy < -10 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+      setMiniOffset({ x: 0, y: Math.max(-24, dy * 0.45) })
+    } else if (!start.nearEdge && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      setMiniOffset({ x: Math.max(-44, Math.min(44, dx * 0.45)), y: 0 })
+    }
+  }
+
+  const handleMiniPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = miniGestureRef.current
+    if (!start || start.pointerId !== e.pointerId) return
+    const dx = e.clientX - start.x
+    const dy = e.clientY - start.y
+    miniGestureRef.current = null
+    setMiniOffset({ x: 0, y: 0 })
+
+    if (dy <= -30 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+      suppressClickRef.current = true
+      onExpandPlayer()
+    } else if (!start.nearEdge && dx <= -48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      suppressClickRef.current = true
+      onNext?.()
+    } else if (!start.nearEdge && dx >= 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      suppressClickRef.current = true
+      onPrev?.()
+    }
+  }
+
+  const handleMiniClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false
+      return
+    }
+    onExpandPlayer()
+  }
+
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3.5 pb-[max(0.85rem,var(--zuno-safe-bottom))] lg:hidden">
       <div
@@ -108,11 +164,24 @@ export function MobileDock({
           track ? 'rounded-[32px]' : 'rounded-[28px]',
         )}
       >
-        {/* Upper Tier: Integrated Mini Player */}
+        {/* Upper Tier: Integrated Mini Player (tap or swipe up to expand; swipe left/right to skip) */}
         {track && (
           <div
-            onClick={onExpandPlayer}
-            className="relative flex items-center justify-between gap-3 px-4 pt-3.5 pb-3 cursor-pointer"
+            onClick={handleMiniClick}
+            onPointerDown={handleMiniPointerDown}
+            onPointerMove={handleMiniPointerMove}
+            onPointerUp={handleMiniPointerEnd}
+            onPointerCancel={handleMiniPointerEnd}
+            style={{
+              transform:
+                miniOffset.x !== 0 || miniOffset.y !== 0
+                  ? `translate(${miniOffset.x}px, ${miniOffset.y}px)`
+                  : undefined,
+            }}
+            className={cn(
+              'relative flex items-center justify-between gap-3 px-4 pt-3.5 pb-3 cursor-pointer touch-none',
+              miniOffset.x === 0 && miniOffset.y === 0 && 'transition-transform duration-200 ease-out',
+            )}
           >
             <div className="flex min-w-0 items-center gap-3">
               {/* Circular album artwork */}
@@ -156,6 +225,7 @@ export function MobileDock({
             <div
               className="flex shrink-0 items-center gap-1.5"
               onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
             >
               <PulseHeart
                 liked={isFavorite}

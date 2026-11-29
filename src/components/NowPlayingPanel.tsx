@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
@@ -75,6 +75,8 @@ interface NowPlayingPanelProps {
   audioEl?: HTMLAudioElement | null
   isMobileSheet?: boolean
   onCloseMobile?: () => void
+  /** Hook allowing Android's system Back gesture to dismiss inner menu/queue sheet first. */
+  backHandlerRef?: MutableRefObject<(() => boolean) | null>
   onOpenQueue: () => void
   onOpenPlaylist?: (slug: string) => void
   onOpenEqualizer?: () => void
@@ -118,6 +120,7 @@ export function NowPlayingPanel({
   appearance = DEFAULT_APPEARANCE,
   audioEl = null,
   onCloseMobile,
+  backHandlerRef,
   onOpenPlaylist,
   onOpenEqualizer,
   onCycleVisualizer,
@@ -175,10 +178,30 @@ export function NowPlayingPanel({
     }
   }, [isPlaying, appearance.visualizerStyle, onEnsureAudioAttached])
 
-  // Swipe-up (to open Queue/Playlists) & horizontal swipe (Prev/Next) on stage
-  const gestureStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null)
+  // Swipe-up (Queue/Playlists), swipe-down (dismiss Now Playing), & horizontal swipe (Prev/Next)
+  const gestureStartRef = useRef<{ x: number; y: number; t: number; pointerId: number; nearEdge: boolean } | null>(null)
   const [pullUpY, setPullUpY] = useState(0)
+  const [pullDownY, setPullDownY] = useState(0)
   const [swipeX, setSwipeX] = useState(0)
+
+  // Expose inner Back handler for Android system back gesture (closes menu/queue before dismissing player)
+  useEffect(() => {
+    if (!backHandlerRef) return
+    backHandlerRef.current = () => {
+      if (moreOpen) {
+        setMoreOpen(false)
+        return true
+      }
+      if (sheetTab !== 'none') {
+        closeSheet()
+        return true
+      }
+      return false
+    }
+    return () => {
+      backHandlerRef.current = null
+    }
+  }, [backHandlerRef, moreOpen, sheetTab, closeSheet])
 
   // Swipe-down on opened sheet grabber to dismiss
   const sheetDragStartRef = useRef<number | null>(null)
@@ -220,10 +243,19 @@ export function NowPlayingPanel({
     return () => window.removeEventListener('keydown', onKey)
   }, [moreOpen, sheetTab, closeSheet, onCloseMobile])
 
-  // ── Page-level swipe-up (Queue/Playlists) & horizontal track swipe ──
+  // ── Page-level swipe-up (Queue/Playlists), swipe-down (dismiss), & horizontal track swipe ──
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (moreOpen || sheetTab !== 'none') return
-    gestureStartRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
+    // Leave 28px on left/right edges clear so Android's system edge-back gesture never collides
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 400
+    const nearEdge = e.clientX < 28 || e.clientX > vw - 28
+    gestureStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      t: performance.now(),
+      pointerId: e.pointerId,
+      nearEdge,
+    }
   }
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -242,8 +274,21 @@ export function NowPlayingPanel({
         }
       }
       setSwipeX(0)
+      setPullDownY(0)
       setPullUpY(Math.max(-96, dy * 0.65))
-    } else if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    } else if (onCloseMobile && dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+      // Clear downward swipe minimizes full-screen Now Playing back to the mini player
+      if (pullDownY === 0) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId)
+        } catch {
+          /* ignore */
+        }
+      }
+      setSwipeX(0)
+      setPullUpY(0)
+      setPullDownY(Math.min(260, dy * 0.85))
+    } else if (!start.nearEdge && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.3) {
       if (swipeX === 0) {
         try {
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -252,6 +297,7 @@ export function NowPlayingPanel({
         }
       }
       setPullUpY(0)
+      setPullDownY(0)
       setSwipeX(Math.max(-90, Math.min(90, dx * 0.5)))
     }
   }
@@ -261,15 +307,20 @@ export function NowPlayingPanel({
     if (!start || start.pointerId !== e.pointerId) return
     const dx = e.clientX - start.x
     const dy = e.clientY - start.y
+    const elapsed = Math.max(1, performance.now() - start.t)
+    const fastDownFlick = dy >= 42 && dy / elapsed > 0.35
     gestureStartRef.current = null
     setPullUpY(0)
+    setPullDownY(0)
     setSwipeX(0)
 
     if (dy <= -46 && Math.abs(dy) > Math.abs(dx) * 1.2) {
       openSheet('queue')
-    } else if (dx <= -64 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    } else if (onCloseMobile && (dy >= 72 || fastDownFlick) && Math.abs(dy) > Math.abs(dx) * 1.15) {
+      onCloseMobile()
+    } else if (!start.nearEdge && dx <= -64 && Math.abs(dx) > Math.abs(dy) * 1.3) {
       onNext()
-    } else if (dx >= 64 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    } else if (!start.nearEdge && dx >= 64 && Math.abs(dx) > Math.abs(dy) * 1.3) {
       onPrev()
     }
   }
@@ -313,8 +364,13 @@ export function NowPlayingPanel({
       onPointerMove={handleStagePointerMove}
       onPointerUp={handleStagePointerEnd}
       onPointerCancel={handleStagePointerEnd}
+      style={{
+        transform: pullDownY > 0 ? `translateY(${pullDownY}px)` : undefined,
+        opacity: pullDownY > 0 ? Math.max(0.55, 1 - pullDownY / 520) : undefined,
+      }}
       className={cn(
         'relative flex h-full w-full flex-col overflow-hidden select-none touch-none animate-sheet-up',
+        pullDownY === 0 && 'transition-[transform,opacity] duration-200 ease-out',
         trayBgClass,
       )}
     >

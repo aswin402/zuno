@@ -133,6 +133,7 @@ def patch_manifest(path: pathlib.Path, res_dir: pathlib.Path) -> str:
     xml = set_app_attr(xml, "android:roundIcon", "@mipmap/ic_launcher_round")
     xml = set_app_attr(xml, "android:usesCleartextTraffic", "true")
     xml = set_app_attr(xml, "android:requestLegacyExternalStorage", "true")
+    xml = set_app_attr(xml, "android:enableOnBackInvokedCallback", "true")
 
     authority_template = "${applicationId}.fileprovider"
     paths_xml_name = "file_paths"
@@ -293,6 +294,27 @@ def patch_icons(res_dir: pathlib.Path) -> None:
     )
     (drawable_dir / "ic_launcher_foreground.xml").write_text(vector_note_xml, encoding="utf-8")
     (drawable_dir / "ic_launcher_monochrome.xml").write_text(vector_note_xml, encoding="utf-8")
+
+    # Dedicated 24dp status-bar & lockscreen media notification small icon (white silhouette)
+    status_icon_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="24dp"\n'
+        '    android:height="24dp"\n'
+        '    android:viewportWidth="24"\n'
+        '    android:viewportHeight="24">\n'
+        "    <group\n"
+        '        android:translateX="2.4"\n'
+        '        android:translateY="2.8"\n'
+        '        android:scaleX="0.0365"\n'
+        '        android:scaleY="0.0365">\n'
+        "        <path\n"
+        '            android:fillColor="#FFFFFF"\n'
+        f'            android:pathData="{note_path_data}" />\n'
+        "    </group>\n"
+        "</vector>\n"
+    )
+    (drawable_dir / "ic_stat_zuno.xml").write_text(status_icon_xml, encoding="utf-8")
 
     # 5. Write Android 8.0+ adaptive icon definitions (with Android 13+ monochrome support)
     anydpi_v26 = res_dir / "mipmap-anydpi-v26"
@@ -639,6 +661,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Base64
 import org.json.JSONObject
 import java.io.File
@@ -665,7 +688,8 @@ class ZunoMediaService : Service() {{
   )
 
   companion object {{
-    const val CHANNEL_ID = "zuno_media_playback"
+    const val LEGACY_CHANNEL_ID = "zuno_media_playback"
+    const val CHANNEL_ID = "zuno_media_playback_v2"
     const val NOTIF_ID = 4021
     const val ACTION_UPDATE = "dev.zuno.player.ACTION_MEDIA_UPDATE"
     const val ACTION_CLEAR = "dev.zuno.player.ACTION_MEDIA_CLEAR"
@@ -857,6 +881,7 @@ class ZunoMediaService : Service() {{
   private var resumeAfterTransientLoss = false
   private var noisyReceiverRegistered = false
   private var audioDeviceCallbackRegistered = false
+  private var isForegroundActive = false
   private var radioPlayer: MediaPlayer? = null
   private var radioActive = false
   private val radioGeneration = AtomicLong(0L)
@@ -953,6 +978,14 @@ class ZunoMediaService : Service() {{
     }}
 
     mediaSession = MediaSession(this, "ZunoMediaSession").apply {{
+      setPlaybackToLocal(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+          .build(),
+      )
+      setSessionActivity(openAppPendingIntent())
+      setMediaButtonReceiver(actionPendingIntent(ACTION_TOGGLE, 104))
       @Suppress("DEPRECATION")
       setFlags(
         MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
@@ -1006,10 +1039,23 @@ class ZunoMediaService : Service() {{
       else -> {{
         val state = currentState
         if (state == null) {{
-          // Try hydrating live state directly from Rust bridge if available
+          // Satisfy Android's startForegroundService 5s requirement immediately, then hydrate from Rust.
+          val placeholder = NowPlayingState(
+            trackId = "",
+            title = "Zuno",
+            artist = "Offline Music Player",
+            album = "Zuno",
+            isPlaying = true,
+            isLive = false,
+            positionMs = 0L,
+            durationMs = 1000L,
+            artworkBase64 = "",
+            hasCover = false,
+          )
+          renderMediaNotification(placeholder)
           refreshFromRustBridgeAsync()
         }} else {{
-          scheduleRenderMediaNotification(state)
+          renderMediaNotification(state)
         }}
       }}
     }}
@@ -1501,20 +1547,42 @@ class ZunoMediaService : Service() {{
   private fun ensureNotificationChannel() {{
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
       val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      try {{
+        if (nm.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {{
+          nm.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        }}
+      }} catch (_: Exception) {{
+      }}
       if (nm.getNotificationChannel(CHANNEL_ID) == null) {{
+        // IMPORTANCE_DEFAULT (with sound/vibration disabled) is required so Android 13-15
+        // and OEM lock screens (OneUI, HyperOS, ColorOS, Pixel) always show the media player card.
         val channel = NotificationChannel(
           CHANNEL_ID,
           "Now Playing",
-          NotificationManager.IMPORTANCE_LOW,
+          NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {{
           description = "Lock screen & notification controls for currently playing music and FM radio"
           setShowBadge(false)
           setSound(null, null)
+          enableVibration(false)
+          enableLights(false)
           lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }}
         nm.createNotificationChannel(channel)
       }}
     }}
+  }}
+
+  private fun openAppPendingIntent(): PendingIntent {{
+    val openIntent = Intent(this, MainActivity::class.java).apply {{
+      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }}
+    return PendingIntent.getActivity(
+      this,
+      0,
+      openIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
   }}
 
   private fun decodeArtwork(state: NowPlayingState): Bitmap? {{
@@ -1614,15 +1682,22 @@ class ZunoMediaService : Service() {{
       unregisterNoisyReceiver()
     }}
 
+    val safeTitle = state.title.ifBlank {{ "Zuno" }}
+    val safeArtist = state.artist.ifBlank {{ "Zuno" }}
+    val safeAlbum = state.album.ifBlank {{ "Zuno" }}
+    val safeDurationMs = if (state.isLive) 0L else state.durationMs.coerceAtLeast(1000L)
+
     val metaBuilder = MediaMetadata.Builder()
-      .putString(MediaMetadata.METADATA_KEY_TITLE, state.title.ifBlank {{ "Zuno" }})
-      .putString(MediaMetadata.METADATA_KEY_ARTIST, state.artist.ifBlank {{ "Zuno" }})
-      .putString(MediaMetadata.METADATA_KEY_ALBUM, state.album.ifBlank {{ "Zuno" }})
-    if (!state.isLive && state.durationMs > 0L) {{
-      metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, state.durationMs)
-    }}
+      .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, state.trackId.ifBlank {{ safeTitle }})
+      .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
+      .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, safeTitle)
+      .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
+      .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, safeArtist)
+      .putString(MediaMetadata.METADATA_KEY_ALBUM, safeAlbum)
+      .putLong(MediaMetadata.METADATA_KEY_DURATION, safeDurationMs)
     if (art != null) {{
       metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+      metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, art)
     }}
     session.setMetadata(metaBuilder.build())
 
@@ -1634,7 +1709,7 @@ class ZunoMediaService : Service() {{
         PlaybackState.ACTION_SKIP_TO_PREVIOUS or
         PlaybackState.ACTION_STOP
       )
-    if (!state.isLive && state.durationMs > 0L) {{
+    if (!state.isLive && safeDurationMs > 0L) {{
       supportedActions = supportedActions or PlaybackState.ACTION_SEEK_TO
     }}
     val pbState = PlaybackState.Builder()
@@ -1643,20 +1718,13 @@ class ZunoMediaService : Service() {{
         if (state.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
         if (state.isLive) PlaybackState.PLAYBACK_POSITION_UNKNOWN else state.positionMs.coerceAtLeast(0L),
         if (state.isPlaying) 1.0f else 0.0f,
+        SystemClock.elapsedRealtime(),
       )
       .build()
     session.setPlaybackState(pbState)
+    val contentPi = openAppPendingIntent()
+    session.setSessionActivity(contentPi)
     session.isActive = true
-
-    val openIntent = Intent(this, MainActivity::class.java).apply {{
-      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-    }}
-    val contentPi = PendingIntent.getActivity(
-      this,
-      0,
-      openIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
 
     val prevAction = Notification.Action.Builder(
       Icon.createWithResource(this, android.R.drawable.ic_media_previous),
@@ -1682,9 +1750,9 @@ class ZunoMediaService : Service() {{
       .setShowActionsInCompactView(0, 1, 2)
 
     val builder = createNotificationBuilder()
-      .setSmallIcon(R.drawable.ic_launcher_monochrome)
-      .setContentTitle(state.title.ifBlank {{ "Zuno" }})
-      .setContentText(state.artist.ifBlank {{ "Zuno" }})
+      .setSmallIcon(R.drawable.ic_stat_zuno)
+      .setContentTitle(safeTitle)
+      .setContentText(safeArtist)
       .setSubText(if (state.isLive) "FM Radio · Live" else if (state.album.isNotBlank()) state.album else null)
       .setCategory(Notification.CATEGORY_TRANSPORT)
       .setContentIntent(contentPi)
@@ -1696,6 +1764,13 @@ class ZunoMediaService : Service() {{
       .addAction(toggleAction)
       .addAction(nextAction)
       .setStyle(style)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+      builder.setColorized(true)
+    }} else {{
+      @Suppress("DEPRECATION")
+      builder.setSound(null)
+    }}
 
     if (art != null) {{
       builder.setLargeIcon(art)
@@ -1711,8 +1786,12 @@ class ZunoMediaService : Service() {{
         }} else {{
           startForeground(NOTIF_ID, notif)
         }}
+        isForegroundActive = true
       }} else {{
-        stopForeground(STOP_FOREGROUND_DETACH)
+        if (isForegroundActive) {{
+          stopForeground(STOP_FOREGROUND_DETACH)
+          isForegroundActive = false
+        }}
         nm.notify(NOTIF_ID, notif)
       }}
     }} catch (_: Exception) {{
@@ -1741,6 +1820,7 @@ class ZunoMediaService : Service() {{
     ZunoAppWidgetProvider.updateAll(applicationContext, null, null)
     try {{
       stopForeground(STOP_FOREGROUND_REMOVE)
+      isForegroundActive = false
     }} catch (_: Exception) {{
     }}
     try {{
@@ -1793,10 +1873,12 @@ import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
-{edge_import}import androidx.core.app.ActivityCompat
+{edge_import}import androidx.activity.OnBackPressedCallback
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
@@ -1812,6 +1894,8 @@ import kotlin.math.ceil
 class MainActivity : TauriActivity() {{
   private val REQ_PICK_FOLDER = 1042
   private var zunoWebView: WebView? = null
+  private var backCallbackInstalled = false
+  private var askedNotifPermissionThisSession = false
   @Volatile private var insetTopCss: Int = 0
   @Volatile private var insetBottomCss: Int = 0
   @Volatile private var insetLeftCss: Int = 0
@@ -1862,6 +1946,22 @@ class MainActivity : TauriActivity() {{
           hasCover = obj.optBoolean("hasCover", false),
         )
         runOnUiThread {{
+          if (
+            state.isPlaying &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !askedNotifPermissionThisSession &&
+            ContextCompat.checkSelfPermission(
+              this@MainActivity,
+              Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+          ) {{
+            askedNotifPermissionThisSession = true
+            ActivityCompat.requestPermissions(
+              this@MainActivity,
+              arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+              1001,
+            )
+          }}
           ZunoMediaService.sync(applicationContext, state)
         }}
       }} catch (_: Exception) {{
@@ -2306,6 +2406,7 @@ class MainActivity : TauriActivity() {{
 
   override fun onCreate(savedInstanceState: Bundle?) {{
 {edge_call}    super.onCreate(savedInstanceState)
+    WindowCompat.setDecorFitsSystemWindows(window, false)
     insetTopCss = fallbackStatusBarCss()
     installWindowInsetsListener()
     requestStartupPermissionsIfNeeded()
@@ -2334,14 +2435,38 @@ class MainActivity : TauriActivity() {{
     }}
   }}
 
-  @Suppress("DEPRECATION")
-  override fun onBackPressed() {{
-    // Keep music & FM radio playing in the background when pressing Back on the main screen
-    if (ZunoMediaService.currentState?.isPlaying == true) {{
+  private fun handleRootAndroidBack() {{
+    // Keep music & FM radio alive in background (and lock screen controls intact) when gesturing back on Home.
+    if (ZunoMediaService.currentState != null) {{
       moveTaskToBack(true)
-      return
+    }} else {{
+      finish()
     }}
-    super.onBackPressed()
+  }}
+
+  private fun installAndroidBackGestureHandler() {{
+    if (backCallbackInstalled) return
+    backCallbackInstalled = true
+    onBackPressedDispatcher.addCallback(
+      this,
+      object : OnBackPressedCallback(true) {{
+        override fun handleOnBackPressed() {{
+          val wv = zunoWebView
+          if (wv == null) {{
+            handleRootAndroidBack()
+            return
+          }}
+          wv.evaluateJavascript(
+            "(function(){{ try{{ return window.__zunoHandleAndroidBack ? Boolean(window.__zunoHandleAndroidBack()) : false; }}catch(e){{ return false; }} }})();",
+          ) {{ result ->
+            val handled = result?.trim()?.equals("true", ignoreCase = true) == true
+            if (!handled) {{
+              handleRootAndroidBack()
+            }}
+          }}
+        }}
+      }},
+    )
   }}
 
   override fun onDestroy() {{
@@ -2372,9 +2497,12 @@ class MainActivity : TauriActivity() {{
     val bars = insets.getInsets(
       WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
     )
+    val mandatoryGestures = insets.getInsets(
+      WindowInsetsCompat.Type.mandatorySystemGestures(),
+    )
     val measuredTop = pxToCss(bars.top)
     insetTopCss = if (measuredTop > 0) measuredTop else fallbackStatusBarCss()
-    insetBottomCss = pxToCss(bars.bottom)
+    insetBottomCss = pxToCss(maxOf(bars.bottom, mandatoryGestures.bottom))
     insetLeftCss = pxToCss(bars.left)
     insetRightCss = pxToCss(bars.right)
     pushInsetsToWebView()
@@ -2408,6 +2536,9 @@ class MainActivity : TauriActivity() {{
   override fun onWebViewCreate(webView: WebView) {{
     super.onWebViewCreate(webView)
     zunoWebView = webView
+    // Register after super.onWebViewCreate so our callback sits at the top of AndroidX's LIFO
+    // OnBackPressedDispatcher stack above Tauri/WRY's default webview history callback.
+    installAndroidBackGestureHandler()
     webView.overScrollMode = View.OVER_SCROLL_NEVER
     webView.isHorizontalScrollBarEnabled = false
     webView.settings.setSupportZoom(false)
