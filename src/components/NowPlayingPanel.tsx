@@ -40,6 +40,7 @@ import { cn, formatTime } from '@/lib/utils'
 import {
   DEFAULT_APPEARANCE,
   type AppearanceSettings,
+  type VisualizerColorId,
   type VisualizerStyleId,
 } from '@/lib/appearance'
 import { isTauriRuntime, type Playlist, type RepeatMode, type Track } from '@/lib/zunoApi'
@@ -49,8 +50,19 @@ const VISUALIZER_LABELS: Record<VisualizerStyleId, string> = {
   'wave-bars': 'Wave Bars',
   'fluid-wave': 'Waves',
   'radial-ring': 'Bass Ring',
+  'voice-ring': 'Voice Ring',
+  'mono-globe': 'Mono Globe',
+  'dither-orb': 'Dither Orb',
   'aurora-pulse': 'Halo',
   none: 'Off',
+}
+
+const VISUALIZER_COLOR_LABELS: Record<VisualizerColorId, string> = {
+  theme: 'Theme',
+  rgb: 'RGB',
+  neon: 'Neon',
+  spectrum: 'Spectrum',
+  mono: 'Mono',
 }
 
 interface NowPlayingPanelProps {
@@ -81,6 +93,7 @@ interface NowPlayingPanelProps {
   onOpenPlaylist?: (slug: string) => void
   onOpenEqualizer?: () => void
   onCycleVisualizer?: () => void
+  onCycleVisualizerColor?: () => void
   onEnsureAudioAttached?: () => void
   onSelectQueueIndex?: (idx: number) => void
   onDeleteTrack?: (track: Track) => void
@@ -124,6 +137,7 @@ export function NowPlayingPanel({
   onOpenPlaylist,
   onOpenEqualizer,
   onCycleVisualizer,
+  onCycleVisualizerColor,
   onEnsureAudioAttached,
   onSelectQueueIndex,
   onDeleteTrack,
@@ -524,6 +538,38 @@ export function NowPlayingPanel({
                       )}
                     >
                       {VISUALIZER_LABELS[appearance.visualizerStyle]}
+                    </span>
+                  </DropdownMenuItem>
+                )}
+
+                {/* Visualizer Color Quick Switcher (Theme / RGB / Neon / Spectrum / Mono) */}
+                {onCycleVisualizerColor && appearance.visualizerStyle !== 'none' && (
+                  <DropdownMenuItem
+                    keepOpen
+                    onSelect={onCycleVisualizerColor}
+                    className="justify-between"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span
+                        className="h-3.5 w-3.5 rounded-full border border-border/80"
+                        style={{
+                          background:
+                            appearance.visualizerColor === 'rgb'
+                              ? 'conic-gradient(#ef4444, #f59e0b, #22c55e, #06b6d4, #6366f1, #ec4899, #ef4444)'
+                              : appearance.visualizerColor === 'neon'
+                                ? 'linear-gradient(135deg, #22d3ee, #a855f7, #f43f5e)'
+                                : appearance.visualizerColor === 'spectrum'
+                                  ? 'linear-gradient(135deg, #f97316, #818cf8, #38bdf8)'
+                                  : appearance.visualizerColor === 'mono'
+                                    ? 'var(--foreground)'
+                                    : 'var(--primary)',
+                        }}
+                        aria-hidden="true"
+                      />
+                      Color
+                    </span>
+                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-foreground">
+                      {VISUALIZER_COLOR_LABELS[appearance.visualizerColor]}
                     </span>
                   </DropdownMenuItem>
                 )}

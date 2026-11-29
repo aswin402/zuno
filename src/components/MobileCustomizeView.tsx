@@ -260,6 +260,9 @@ export function MobileCustomizeView({
   }
   const vizLabels: Record<VisualizerStyleId, string> = {
     orb: 'Sound Orb',
+    'voice-ring': 'Voice Ring',
+    'mono-globe': 'Mono Globe',
+    'dither-orb': 'Dither Orb',
     'wave-bars': 'Wave Bars',
     'fluid-wave': 'Waves',
     'radial-ring': 'Bass Ring',
@@ -1190,6 +1193,9 @@ export function MobileCustomizeView({
                   {(
                     [
                       { id: 'wave-bars', label: 'Wave Bars' },
+                      { id: 'voice-ring', label: 'Voice Ring' },
+                      { id: 'mono-globe', label: 'Mono Globe' },
+                      { id: 'dither-orb', label: 'Dither Orb' },
                       { id: 'orb', label: 'Sound Orb' },
                       { id: 'fluid-wave', label: 'Harmonic Waves' },
                       { id: 'radial-ring', label: 'Bass Ring' },
@@ -1219,17 +1225,53 @@ export function MobileCustomizeView({
               </div>
 
               <div className="space-y-2">
-                <SectionCaption>Color Mode</SectionCaption>
-                <SlidingTabs<VisualizerColorId>
-                  value={settings.visualizerColor}
-                  onChange={(visualizerColor) => onChange({ visualizerColor })}
-                  variant="card"
-                  options={[
-                    { value: 'theme', label: 'Theme' },
-                    { value: 'spectrum', label: 'Spectrum' },
-                    { value: 'mono', label: 'Mono' },
-                  ]}
-                />
+                <SectionCaption>Color</SectionCaption>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'theme', label: 'Theme', swatch: 'var(--primary)' },
+                      {
+                        id: 'rgb',
+                        label: 'RGB',
+                        swatch:
+                          'conic-gradient(#ef4444, #f59e0b, #22c55e, #06b6d4, #6366f1, #ec4899, #ef4444)',
+                      },
+                      {
+                        id: 'neon',
+                        label: 'Neon',
+                        swatch: 'linear-gradient(135deg, #22d3ee, #a855f7, #f43f5e)',
+                      },
+                      {
+                        id: 'spectrum',
+                        label: 'Spectrum',
+                        swatch: 'linear-gradient(135deg, #f97316, #818cf8, #38bdf8)',
+                      },
+                      { id: 'mono', label: 'Mono', swatch: 'var(--foreground)' },
+                    ] as { id: VisualizerColorId; label: string; swatch: string }[]
+                  ).map((opt) => {
+                    const active = settings.visualizerColor === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChange({ visualizerColor: opt.id })}
+                        className={cn(
+                          'flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-xs font-medium transition-colors cursor-pointer',
+                          active
+                            ? 'border-primary bg-secondary text-foreground'
+                            : 'border-border bg-card text-muted-foreground',
+                        )}
+                      >
+                        <span
+                          className="h-3.5 w-3.5 shrink-0 rounded-full border border-border/70"
+                          style={{ background: opt.swatch }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
               <div className="space-y-2">

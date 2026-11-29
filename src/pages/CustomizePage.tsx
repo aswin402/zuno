@@ -1935,6 +1935,9 @@ export function CustomizePage({
                   {(
                     [
                       { id: 'orb', label: 'Sound Orb', desc: 'Morphing bass orb', recommended: true },
+                      { id: 'voice-ring', label: 'Voice Ring', desc: 'Glassy light ribbon' },
+                      { id: 'mono-globe', label: 'Mono Globe', desc: 'Loops opening to 3D globe' },
+                      { id: 'dither-orb', label: 'Dither Orb', desc: 'ASCII Bayer halftone orb' },
                       { id: 'wave-bars', label: 'Wave Bars', desc: 'Spectrum bars' },
                       { id: 'fluid-wave', label: 'Harmonic Waves', desc: 'Flowing ribbons' },
                       { id: 'radial-ring', label: 'Bass Ring', desc: 'Radial frequency ring' },
@@ -2004,6 +2007,63 @@ export function CustomizePage({
                               <span className="absolute h-5 w-5 rounded-full border border-primary bg-primary/20" />
                             </div>
                           )}
+                          {opt.id === 'voice-ring' && (
+                            <div className="relative flex h-12 w-12 items-center justify-center">
+                              <span
+                                className="h-10 w-10 rounded-full p-[3px] shadow-sm"
+                                style={{
+                                  background:
+                                    'conic-gradient(#22d3ee, #818cf8, #f43f5e, #f59e0b, #34d399, #22d3ee)',
+                                }}
+                              >
+                                <span className="block h-full w-full rounded-full bg-background" />
+                              </span>
+                            </div>
+                          )}
+                          {opt.id === 'mono-globe' && (
+                            <svg viewBox="0 0 48 48" className="h-11 w-11" aria-hidden="true">
+                              <ellipse
+                                cx="24"
+                                cy="24"
+                                rx="17"
+                                ry="9"
+                                transform="rotate(-28 24 24)"
+                                fill="none"
+                                stroke="var(--foreground)"
+                                strokeWidth="1.8"
+                                strokeOpacity="0.85"
+                              />
+                              <ellipse
+                                cx="24"
+                                cy="24"
+                                rx="17"
+                                ry="9"
+                                transform="rotate(28 24 24)"
+                                fill="none"
+                                stroke="var(--primary)"
+                                strokeWidth="1.8"
+                                strokeOpacity="0.85"
+                              />
+                              <circle
+                                cx="24"
+                                cy="24"
+                                r="16"
+                                fill="none"
+                                stroke="var(--foreground)"
+                                strokeWidth="0.9"
+                                strokeOpacity="0.28"
+                              />
+                            </svg>
+                          )}
+                          {opt.id === 'dither-orb' && (
+                            <div className="font-mono text-[8px] leading-[7.5px] tracking-[1px] text-primary/90 select-none text-center">
+                              <div>.:+*+:.</div>
+                              <div>:+*%@*+:</div>
+                              <div>+*@%%@*+</div>
+                              <div>:+*#*+:</div>
+                              <div>.:+=+:.</div>
+                            </div>
+                          )}
                           {opt.id === 'aurora-pulse' && (
                             <div className="relative flex h-full w-full items-center justify-center">
                               <span className="h-12 w-24 rounded-full bg-primary/20 blur-md" />
@@ -2049,6 +2109,8 @@ export function CustomizePage({
                     onChange={(visualizerColor) => onChange({ visualizerColor })}
                     options={[
                       { value: 'theme', label: 'Theme' },
+                      { value: 'rgb', label: 'RGB' },
+                      { value: 'neon', label: 'Neon' },
                       { value: 'spectrum', label: 'Spectrum' },
                       { value: 'mono', label: 'Mono' },
                     ]}

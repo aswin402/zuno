@@ -3690,6 +3690,9 @@ export default function App() {
             onCycleVisualizer={() => {
               const order = [
                 'orb',
+                'voice-ring',
+                'mono-globe',
+                'dither-orb',
                 'wave-bars',
                 'fluid-wave',
                 'radial-ring',
@@ -3699,6 +3702,13 @@ export default function App() {
               const idx = order.indexOf(appearance.visualizerStyle)
               updateAppearance({
                 visualizerStyle: order[(idx + 1) % order.length],
+              })
+            }}
+            onCycleVisualizerColor={() => {
+              const order = ['theme', 'rgb', 'neon', 'spectrum', 'mono'] as const
+              const idx = order.indexOf(appearance.visualizerColor)
+              updateAppearance({
+                visualizerColor: order[(idx + 1) % order.length],
               })
             }}
             onOpenPlaylist={(slug) => {

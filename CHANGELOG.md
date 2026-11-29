@@ -5,6 +5,19 @@ All notable changes to **Zuno** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.37] — 2026-11-29
+
+Added three new audio-reactive Now Playing visualizer animations (**Voice Ring**, **Mono Globe**, and **Dither Orb**) plus live multi-color **RGB** and **Neon** color modes across every visualizer.
+
+### Added
+- **New Now Playing Visualizer Animations (`src/components/NowPlayingVisualizer.tsx`, `src/lib/appearance.ts`, `crates/zuno-core/src/settings.rs`)**:
+  - **Voice Ring (`voice-ring`)**: Luminous multi-layered glassy ribbon ring of light with live spectral shimmer, harmonic audio displacement, stereo energy lean, and desktop cursor hover-bend physics.
+  - **Mono Globe (`mono-globe`)**: Two sculptural 3D intertwined loops that smoothly bloom into a rotating 3D meridian/latitude wireframe globe as music energy and bass rise (with desktop cursor tilt).
+  - **Dither Orb (`dither-orb`)**: Retro-futuristic 3D illuminated sphere rendered with a 4×4 ordered Bayer dithering matrix and monospace ASCII halftone glyph ramp reacting live to bass, mids, and treble.
+- **Multi-Color RGB & Neon Modes Across All Visualizers (`src/components/NowPlayingVisualizer.tsx`, `src/pages/CustomizePage.tsx`, `src/components/MobileCustomizeView.tsx`, `src/components/NowPlayingPanel.tsx`, `src/App.tsx`)**:
+  - Added **RGB** (live 360° rotating rainbow cycle across bars, rays, ribbons, globes, and ASCII cells) and **Neon** (electric cyan · violet · rose · emerald multi-stop palette) color modes alongside Theme, Spectrum, and Mono — working across all 8 visualizers.
+  - Added a quick **Color** switcher right inside the Now Playing `···` menu alongside the **Visualizer** switcher so styles and RGB/Neon colors can be cycled live without leaving the song.
+
 ## [0.0.36] — 2026-11-29
 
 Fixed the Android Lock Screen playing-song media widget and added full Android system Back gesture and mobile touch gesture support.

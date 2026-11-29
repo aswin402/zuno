@@ -139,6 +139,7 @@ struct InnerState {
     library: Library,
     queue: QueueManager,
     play_state: PlayState,
+    paused_position_secs: f64,
     volume: f32,
     settings: AppSettings,
 }
@@ -195,6 +196,7 @@ impl ZunoService {
             library,
             queue,
             play_state: PlayState::Stopped,
+            paused_position_secs: persisted.position_secs.max(0.0),
             volume: persisted.volume.clamp(0.0, 1.0),
             settings: app_settings,
         }));
@@ -622,11 +624,12 @@ impl ZunoService {
     /// Pause local file playback without touching active FM radio state (used when switching to FM).
     pub fn pause_local_playback(&self) {
         self.load_gen.fetch_add(1, Ordering::AcqRel);
-        let _ = self.audio_tx.send(AudioCmd::Pause);
         let pos = self.audio_position();
+        let _ = self.audio_tx.send(AudioCmd::Pause);
         let mut st = lock_unpoisoned(&self.inner);
         if st.play_state == PlayState::Playing {
             st.play_state = PlayState::Paused;
+            st.paused_position_secs = pos;
             Self::persist_locked(&st, pos);
         }
     }
@@ -979,12 +982,13 @@ impl ZunoService {
                 // Bump load_gen so any in-flight LoadAndPlay that finishes concurrently cannot
                 // overwrite the user's Pause back to PlayState::Playing!
                 self.load_gen.fetch_add(1, Ordering::AcqRel);
-                let _ = self.audio_tx.send(AudioCmd::Pause);
                 let pos = self.audio_position();
+                let _ = self.audio_tx.send(AudioCmd::Pause);
                 {
                     let mut st = lock_unpoisoned(&self.inner);
                     if st.play_state == PlayState::Playing {
                         st.play_state = PlayState::Paused;
+                        st.paused_position_secs = pos;
                         Self::persist_locked(&st, pos);
                     }
                 }
@@ -1005,13 +1009,18 @@ impl ZunoService {
                         "playback": self.status(),
                     })));
                 }
-                let saved_pos = self.audio_position();
-                let (was_paused, needs_load) = {
+                let live_pos = self.audio_position();
+                let (was_paused, saved_pos, needs_load) = {
                     let st = lock_unpoisoned(&self.inner);
                     let paused = st.play_state == PlayState::Paused;
+                    let restore_pos = if live_pos > 0.5 {
+                        live_pos
+                    } else {
+                        st.paused_position_secs
+                    };
                     let load = st.play_state == PlayState::Stopped
                         || !self.engine_loaded.load(Ordering::Acquire);
-                    (paused, load)
+                    (paused, restore_pos, load)
                 };
                 let mut resumed_live = false;
                 if !needs_load {
@@ -1086,6 +1095,7 @@ impl ZunoService {
                 {
                     let mut st = lock_unpoisoned(&self.inner);
                     st.play_state = PlayState::Stopped;
+                    st.paused_position_secs = 0.0;
                     Self::persist_locked(&st, 0.0);
                 }
                 self.notify_change();
@@ -1748,6 +1758,7 @@ impl ZunoService {
             return Ok(());
         }
         st.play_state = PlayState::Playing;
+        st.paused_position_secs = 0.0;
         if let Some(tid) = st.queue.current_track_id().map(str::to_string) {
             record_last_played(&mut st.settings, &tid);
             let paths = st.library.paths().clone();
