@@ -5,6 +5,17 @@ All notable changes to **Zuno** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.39] — 2026-12-14
+
+Converted **Thinking Orb** and **Ripple Dots** to pure monospace ASCII glyph visualizers and cleaned up **Pixel Matrix** to blend directly with the active theme background.
+
+### Changed
+- **ASCII Thinking Orb & Ripple Dots (`src/components/NowPlayingVisualizer.tsx`, `src/pages/CustomizePage.tsx`)**:
+  - **Thinking Orb (`thinking-orb`)**: Replaced circle particles with depth-layered monospace ASCII glyphs (` .:-=+*#%@`) flowing along 3D orbital currents, shaded cleanly from delicate `.` `:` in the back hemisphere to bright `#` `%` `@` in front.
+  - **Ripple Dots (`dot-ripple`)**: Converted the 3D ripple sphere to monospace ASCII glyphs where traveling wave troughs fade to `.` `:` and beat crests flare into `+` `*` `#` `%` `@`.
+- **Clean Background Pixel Matrix (`src/components/NowPlayingVisualizer.tsx`, `src/pages/CustomizePage.tsx`)**:
+  - Removed the dim ash/grey unlit pixel backdrop grid so unlit matrix cells seamlessly use the active theme's background color across OLED, dark, light, and custom themes.
+
 ## [0.0.38] — 2026-12-14
 
 Overhauled the Now Playing visualizer collection around pixel, ASCII, and dot animations, fixed the Android lock screen player & headset button crashes using Jetpack Media (`MediaSessionCompat` + `NotificationCompat.MediaStyle`), improved Offline FM hardware diagnostics & V4L2/RTL-SDR handling, and adopted **Forge** (`0xtlt/forge`) for Rust builds and tests.

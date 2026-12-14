@@ -287,8 +287,8 @@ function synthGroove(
  *
  * - Native (Tauri Desktop & Android): reads live 1024-pt Rust FFT telemetry (`zunoApi.audioLevels()`).
  * - Web browser: reads real Web Audio `AnalyserNode` spectrum (`readSpectrumData`).
- * - Supports 8 pixel, ASCII, dot, and spectrum styles: Dither Orb (1-bit Bayer pixel sphere),
- *   Thinking Orb (3D particle dot currents), Ripple Dots (tactile dot-sphere fabric ripples),
+ * - Supports 8 pixel, ASCII, and spectrum styles: Dither Orb (1-bit Bayer pixel sphere),
+ *   Thinking Orb (ASCII 3D orbital currents), Ripple Dots (ASCII 3D sphere fabric ripples),
  *   ASCII Orb, Pixel Matrix, ASCII Wave, Wave Bars, and Bass Ring — all with Theme, RGB,
  *   Neon, Spectrum, and Mono color modes.
  */
@@ -556,26 +556,16 @@ export function NowPlayingVisualizer({
     }
 
     /**
-     * 2. Thinking Orb (inspired by 21st.dev/r/adrielzimbril/thinking-orb):
-     * Canvas particle dot sphere where 260 crisp luminous dots weave along 3D cognitive
-     * orbital currents, breathing gently when calm and expanding/pulsing with live music.
+     * 2. Thinking Orb (ASCII edition — inspired by 21st.dev/r/adrielzimbril/thinking-orb):
+     * 260 crisp monospace ASCII particles weaving along 3D cognitive orbital currents,
+     * depth-shaded from delicate `.` `:` in back to bold `#` `%` `@` in front as music plays.
      */
     const drawThinkingOrb = (t: number) => {
       const cx = width * 0.5
       const cy = height * 0.5
       const minDim = Math.min(width, height)
-      const baseR = Math.min(minDim * 0.4, minDim * (0.305 + sBass * 0.06 * gain))
-      const presence = 0.64 + activity * 0.36
-
-      // Subtle inner core glow
-      const coreGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, baseR * 1.18)
-      coreGrad.addColorStop(0, rgba(palette.primary, (0.09 + sEnergy * 0.14) * presence))
-      coreGrad.addColorStop(0.65, rgba(palette.mid, (0.03 + sBass * 0.06) * presence))
-      coreGrad.addColorStop(1, rgba(palette.mid, 0))
-      ctx.fillStyle = coreGrad
-      ctx.beginPath()
-      ctx.arc(cx, cy, baseR * 1.18, 0, Math.PI * 2)
-      ctx.fill()
+      const baseR = Math.min(minDim * 0.41, minDim * (0.315 + sBass * 0.06 * gain))
+      const presence = 0.68 + activity * 0.32
 
       const yaw = t * (0.52 + sEnergy * 0.45)
       const pitch = Math.sin(t * 0.42) * 0.48
@@ -583,69 +573,77 @@ export function NowPlayingVisualizer({
       const sinY = Math.sin(yaw)
       const cosP = Math.cos(pitch)
       const sinP = Math.sin(pitch)
-      const dotBase = Math.max(1.4, Math.min(3.4, minDim * 0.0105))
 
-      for (let i = 0; i < THINKING_COUNT; i++) {
-        const p = THINKING_PARTICLES[i]
-        const bandVal = smoothBands[p.band] * gain
+      const fontSize = Math.max(8, Math.min(14, Math.round(minDim / 23)))
+      ctx.font = `700 ${fontSize}px var(--zuno-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace)`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      const rampMax = ASCII_RAMP.length - 1
 
-        // Three woven thinking streams orbiting the sphere with audio harmonic breathing
-        const streamDir = p.stream === 0 ? 1 : p.stream === 1 ? -1.15 : 0.72
-        const theta = p.theta0 + t * p.speed * streamDir * (0.45 + activity * 0.75)
-        const phi =
-          p.phi0 +
-          Math.sin(t * 1.35 * p.speed + p.theta0) * (0.12 + bandVal * 0.24 * activity)
-        const radial =
-          1 +
-          Math.sin(theta * 2 + t * 1.9 + p.stream * 2.1) * (0.06 + sMid * 0.12 * gain) +
-          bandVal * 0.22 * activity
+      // Two passes: back hemisphere first (z2 < 0), then bright front hemisphere (z2 >= 0)
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < THINKING_COUNT; i++) {
+          const p = THINKING_PARTICLES[i]
+          const bandVal = smoothBands[p.band] * gain
 
-        const sinPhi = Math.sin(phi)
-        const x0 = sinPhi * Math.cos(theta) * radial
-        const y0 = Math.cos(phi) * radial
-        const z0 = sinPhi * Math.sin(theta) * radial
+          const streamDir = p.stream === 0 ? 1 : p.stream === 1 ? -1.15 : 0.72
+          const theta = p.theta0 + t * p.speed * streamDir * (0.45 + activity * 0.75)
+          const phi =
+            p.phi0 +
+            Math.sin(t * 1.35 * p.speed + p.theta0) * (0.12 + bandVal * 0.24 * activity)
+          const radial =
+            1 +
+            Math.sin(theta * 2 + t * 1.9 + p.stream * 2.1) * (0.06 + sMid * 0.12 * gain) +
+            bandVal * 0.22 * activity
 
-        const x1 = x0 * cosY - z0 * sinY
-        const z1 = x0 * sinY + z0 * cosY
-        const y2 = y0 * cosP - z1 * sinP
-        const z2 = y0 * sinP + z1 * cosP
+          const sinPhi = Math.sin(phi)
+          const x0 = sinPhi * Math.cos(theta) * radial
+          const y0 = Math.cos(phi) * radial
+          const z0 = sinPhi * Math.sin(theta) * radial
 
-        const persp = 2.6 / (2.6 - z2 * 0.65)
-        const sx = cx + x1 * baseR * persp
-        const sy = cy + y2 * baseR * persp
-        const depth = Math.max(0, Math.min(1, (z2 + 1.15) / 2.3))
+          const x1 = x0 * cosY - z0 * sinY
+          const z1 = x0 * sinY + z0 * cosY
+          const y2 = y0 * cosP - z1 * sinP
+          const z2 = y0 * sinP + z1 * cosP
 
-        const r = Math.max(0.85, dotBase * p.sizeMul * (0.48 + depth * 0.92 + bandVal * 0.38))
-        const alpha = (0.16 + depth * 0.82) * presence
+          if ((pass === 0 && z2 >= 0) || (pass === 1 && z2 < 0)) continue
 
-        let col: Rgb
-        if (colorMode === 'mono') {
-          col = palette.fg
-        } else if (isMultiColor) {
-          col = sampleColorAt(p.stream * 0.31 + depth * 0.22 + (p.band / BANDS) * 0.25, t)
-          if (depth > 0.78) col = mixRgb(col, palette.fg, 0.35)
-        } else {
-          col = depth > 0.72 ? mixRgb(palette.primary, palette.fg, 0.42) : palette.primary
+          const persp = 2.6 / (2.6 - z2 * 0.65)
+          const sx = cx + x1 * baseR * persp
+          const sy = cy + y2 * baseR * persp
+          const depth = Math.max(0, Math.min(1, (z2 + 1.15) / 2.3))
+
+          const lum = Math.max(0, Math.min(1, depth * 0.72 + bandVal * 0.34 * p.sizeMul))
+          const charIdx = Math.max(1, Math.min(rampMax, Math.round(1 + lum * (rampMax - 1))))
+          const alpha = (0.2 + depth * 0.78) * presence
+
+          let col: Rgb
+          if (colorMode === 'mono') {
+            col = palette.fg
+          } else if (isMultiColor) {
+            col = sampleColorAt(p.stream * 0.31 + depth * 0.22 + (p.band / BANDS) * 0.25, t)
+            if (depth > 0.78) col = mixRgb(col, palette.fg, 0.35)
+          } else {
+            col = depth > 0.72 ? mixRgb(palette.primary, palette.fg, 0.42) : palette.primary
+          }
+
+          ctx.fillStyle = rgba(col, alpha)
+          ctx.fillText(ASCII_RAMP[charIdx], sx, sy)
         }
-
-        ctx.fillStyle = rgba(col, alpha)
-        ctx.beginPath()
-        ctx.arc(sx, sy, r, 0, Math.PI * 2)
-        ctx.fill()
       }
     }
 
     /**
-     * 3. Ripple Dots (inspired by fabrickit.org/r/ripple.json):
-     * Tactile dot-lattice orb where concentric fabric ripples and traveling creases
-     * chase across a sphere of crisp dots in sync with bass kicks and rhythm.
+     * 3. Ripple Dots (ASCII edition — inspired by fabrickit.org/r/ripple.json):
+     * Tactile 3D monospace ASCII sphere where concentric fabric ripples and traveling wave
+     * creases sweep across the orb, blooming from `.` `:` troughs into `*` `#` `%` `@` crests.
      */
     const drawDotRipple = (t: number) => {
       const cx = width * 0.5
       const cy = height * 0.5
       const minDim = Math.min(width, height)
       const baseR = Math.min(minDim * 0.41, minDim * (0.335 + sBass * 0.048 * gain))
-      const presence = 0.68 + activity * 0.32
+      const presence = 0.7 + activity * 0.3
 
       const rotY = t * 0.34
       const rotX = 0.26 + Math.sin(t * 0.28) * 0.14
@@ -654,63 +652,68 @@ export function NowPlayingVisualizer({
       const cosX = Math.cos(rotX)
       const sinX = Math.sin(rotX)
 
-      // Pole from which concentric ripples radiate across the dot sphere
+      // Pole from which concentric ripples radiate across the ASCII sphere
       const poleX = Math.cos(t * 0.55) * 0.55
       const poleY = Math.sin(t * 0.42) * 0.55
       const poleZ = Math.sqrt(Math.max(0.1, 1 - poleX * poleX - poleY * poleY))
-      const dotBase = Math.max(1.35, Math.min(3.3, minDim * 0.0102))
 
-      for (let i = 0; i < RIPPLE_DOT_COUNT; i++) {
-        const d = RIPPLE_DOTS[i]
-        const bandVal = smoothBands[d.band] * gain
+      const fontSize = Math.max(8, Math.min(13, Math.round(minDim / 25)))
+      ctx.font = `700 ${fontSize}px var(--zuno-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace)`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      const rampMax = ASCII_RAMP.length - 1
 
-        // Angular distance along the sphere surface from the ripple origin pole
-        const dotPole = Math.max(-1, Math.min(1, d.x * poleX + d.y * poleY + d.z * poleZ))
-        const arcDist = Math.acos(dotPole) // 0 .. PI
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < RIPPLE_DOT_COUNT; i++) {
+          const d = RIPPLE_DOTS[i]
+          const bandVal = smoothBands[d.band] * gain
 
-        // Concentric traveling fabric crease waves across the ball of dots
-        const primaryWave = Math.sin(arcDist * 7.5 - rippleWavePhase)
-        const secondaryWave = Math.cos(arcDist * 13.0 - rippleWavePhase * 1.45 + d.lon * 2.0)
-        const crease =
-          (primaryWave * 0.68 + secondaryWave * 0.32) *
-          (0.065 + activity * (0.095 + sBass * 0.13 * gain + bandVal * 0.08))
+          const dotPole = Math.max(-1, Math.min(1, d.x * poleX + d.y * poleY + d.z * poleZ))
+          const arcDist = Math.acos(dotPole)
 
-        const rScale = 1 + crease
-        const x0 = d.x * rScale
-        const y0 = d.y * rScale
-        const z0 = d.z * rScale
+          const primaryWave = Math.sin(arcDist * 7.5 - rippleWavePhase)
+          const secondaryWave = Math.cos(arcDist * 13.0 - rippleWavePhase * 1.45 + d.lon * 2.0)
+          const crease =
+            (primaryWave * 0.68 + secondaryWave * 0.32) *
+            (0.065 + activity * (0.095 + sBass * 0.13 * gain + bandVal * 0.08))
 
-        const x1 = x0 * cosY - z0 * sinY
-        const z1 = x0 * sinY + z0 * cosY
-        const y2 = y0 * cosX - z1 * sinX
-        const z2 = y0 * sinX + z1 * cosX
+          const rScale = 1 + crease
+          const x0 = d.x * rScale
+          const y0 = d.y * rScale
+          const z0 = d.z * rScale
 
-        const persp = 2.7 / (2.7 - z2 * 0.62)
-        const sx = cx + x1 * baseR * persp
-        const sy = cy + y2 * baseR * persp
-        const depth = Math.max(0, Math.min(1, (z2 + 1.15) / 2.3))
+          const x1 = x0 * cosY - z0 * sinY
+          const z1 = x0 * sinY + z0 * cosY
+          const y2 = y0 * cosX - z1 * sinX
+          const z2 = y0 * sinX + z1 * cosX
 
-        // Ripple crests enlarge and brighten crisp dots, troughs shrink them subtly
-        const crestBoost = Math.max(0, primaryWave) * (0.35 + sEnergy * 0.65)
-        const dotR = Math.max(0.7, dotBase * (0.42 + depth * 0.75 + crestBoost * 0.68))
-        const alpha = (0.14 + depth * 0.64 + crestBoost * 0.28) * presence
+          if ((pass === 0 && z2 >= 0) || (pass === 1 && z2 < 0)) continue
 
-        let col: Rgb
-        if (colorMode === 'mono') {
-          col = palette.fg
-        } else if (isMultiColor) {
-          col = sampleColorAt(arcDist / Math.PI + crestBoost * 0.18, t)
-          if (crestBoost > 0.55 && depth > 0.5) {
-            col = mixRgb(col, palette.fg, 0.38)
+          const persp = 2.7 / (2.7 - z2 * 0.62)
+          const sx = cx + x1 * baseR * persp
+          const sy = cy + y2 * baseR * persp
+          const depth = Math.max(0, Math.min(1, (z2 + 1.15) / 2.3))
+
+          const crestBoost = Math.max(0, primaryWave) * (0.38 + sEnergy * 0.62)
+          const lum = Math.max(0, Math.min(1, depth * 0.56 + crestBoost * 0.58))
+          const charIdx = Math.max(1, Math.min(rampMax, Math.round(1 + lum * (rampMax - 1))))
+          const alpha = (0.18 + depth * 0.62 + crestBoost * 0.24) * presence
+
+          let col: Rgb
+          if (colorMode === 'mono') {
+            col = palette.fg
+          } else if (isMultiColor) {
+            col = sampleColorAt(arcDist / Math.PI + crestBoost * 0.18, t)
+            if (crestBoost > 0.55 && depth > 0.5) {
+              col = mixRgb(col, palette.fg, 0.38)
+            }
+          } else {
+            col = mixRgb(palette.primary, palette.fg, Math.min(0.7, crestBoost * 0.65))
           }
-        } else {
-          col = mixRgb(palette.primary, palette.fg, Math.min(0.7, crestBoost * 0.65))
-        }
 
-        ctx.fillStyle = rgba(col, alpha)
-        ctx.beginPath()
-        ctx.arc(sx, sy, dotR, 0, Math.PI * 2)
-        ctx.fill()
+          ctx.fillStyle = rgba(col, alpha)
+          ctx.fillText(ASCII_RAMP[charIdx], sx, sy)
+        }
       }
     }
 
@@ -855,9 +858,6 @@ export function NowPlayingVisualizer({
           const isPeak = r === peakRow && peakRow >= idleRows
 
           if (!isLit && !isPeak) {
-            // Subtle dim LED matrix off-pixel grid
-            ctx.fillStyle = rgba(palette.fg, 0.055)
-            ctx.fillRect(x, y, cell, cell)
             continue
           }
 

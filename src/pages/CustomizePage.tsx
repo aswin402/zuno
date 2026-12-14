@@ -1935,8 +1935,8 @@ export function CustomizePage({
                   {(
                     [
                       { id: 'dither-orb', label: 'Dither Orb', desc: '1-bit Bayer pixel orb', recommended: true },
-                      { id: 'thinking-orb', label: 'Thinking Orb', desc: 'Swirling dot currents' },
-                      { id: 'dot-ripple', label: 'Ripple Dots', desc: 'Dot sphere wave creases' },
+                      { id: 'thinking-orb', label: 'Thinking Orb', desc: 'Swirling ASCII currents' },
+                      { id: 'dot-ripple', label: 'Ripple Dots', desc: 'ASCII sphere ripples' },
                       { id: 'ascii-orb', label: 'ASCII Orb', desc: 'Monospace 3D glyph orb' },
                       { id: 'pixel-matrix', label: 'Pixel Matrix', desc: 'LED square pixel grid' },
                       { id: 'ascii-wave', label: 'ASCII Wave', desc: 'Terminal character wave' },
@@ -1990,42 +1990,22 @@ export function CustomizePage({
                             </svg>
                           )}
                           {opt.id === 'thinking-orb' && (
-                            <svg viewBox="0 0 44 44" className="h-11 w-11" aria-hidden="true">
-                              {[
-                                [22, 8, 1.8], [14, 11, 1.4], [30, 12, 1.5], [10, 19, 1.6],
-                                [18, 17, 2.0], [26, 18, 1.9], [34, 20, 1.4], [13, 27, 1.7],
-                                [21, 25, 2.1], [29, 26, 1.8], [17, 33, 1.4], [25, 34, 1.6],
-                                [22, 21, 1.5], [32, 28, 1.1], [11, 14, 1.1],
-                              ].map(([cx, cy, r], i) => (
-                                <circle
-                                  key={i}
-                                  cx={cx}
-                                  cy={cy}
-                                  r={r}
-                                  fill="var(--primary)"
-                                  fillOpacity={0.35 + (i % 4) * 0.2}
-                                />
-                              ))}
-                            </svg>
+                            <div className="font-mono text-[8px] leading-[7.5px] tracking-[1px] text-primary/90 select-none text-center">
+                              <div> .:+*. </div>
+                              <div>:*#@%+:</div>
+                              <div>+@*.:#@+</div>
+                              <div>:+%@#*:.</div>
+                              <div>  .:+:. </div>
+                            </div>
                           )}
                           {opt.id === 'dot-ripple' && (
-                            <svg viewBox="0 0 44 44" className="h-11 w-11" aria-hidden="true">
-                              {[6, 11.5, 17].map((ringR, ri) =>
-                                Array.from({ length: 6 + ri * 4 }, (_, i) => {
-                                  const a = (i / (6 + ri * 4)) * Math.PI * 2
-                                  return (
-                                    <circle
-                                      key={`${ri}-${i}`}
-                                      cx={22 + Math.cos(a) * ringR}
-                                      cy={22 + Math.sin(a) * ringR}
-                                      r={ri === 1 ? 1.85 : 1.2}
-                                      fill="var(--primary)"
-                                      fillOpacity={ri === 1 ? 0.95 : 0.48}
-                                    />
-                                  )
-                                }),
-                              )}
-                            </svg>
+                            <div className="font-mono text-[8px] leading-[7.5px] tracking-[1px] text-primary/90 select-none text-center">
+                              <div> .:+=:. </div>
+                              <div>:*#%@%*:</div>
+                              <div>=#*..*#=</div>
+                              <div>:*#%@%*:</div>
+                              <div> .:+=:. </div>
+                            </div>
                           )}
                           {opt.id === 'ascii-orb' && (
                             <div className="font-mono text-[8px] leading-[7.5px] tracking-[1px] text-primary/90 select-none text-center">
@@ -2045,7 +2025,7 @@ export function CustomizePage({
                                       key={ri}
                                       className={cn(
                                         'h-1.5 w-1.5',
-                                        ri < lvl ? 'bg-primary/90' : 'bg-foreground/10',
+                                        ri < lvl ? 'bg-primary/90' : 'bg-transparent',
                                       )}
                                     />
                                   ))}
