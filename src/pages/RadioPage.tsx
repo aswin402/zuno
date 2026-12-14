@@ -285,6 +285,17 @@ export function RadioPage({
     }
   }, [tab, discoverTouched, discoverLoading, runDiscover])
 
+  const handleFindFreqOnline = useCallback(
+    (freqMhz: number) => {
+      const q = freqMhz.toFixed(1)
+      setDiscoverQuery(q)
+      setDiscoverPresetId(null)
+      setTab('discover')
+      void runDiscover({ query: q })
+    },
+    [runDiscover],
+  )
+
   // ── Paste Link modal helpers ──
   const openPasteLinkModal = () => {
     setLinkUrl('')
@@ -1438,29 +1449,45 @@ export function RadioPage({
                   -{bandSpec.stepMhz.toFixed(1)}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    onTuneOfflineSignal(
-                      currentFreq,
-                      matchedOfflineSignal?.name,
-                      matchedOfflineSignal?.id,
-                    )
-                  }
-                  className="t-press mx-1 inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-90 cursor-pointer"
-                >
-                  {isOfflinePlayingThisFreq ? (
-                    <>
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      <span>Reconnect {currentFreq.toFixed(1)}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Radio className="h-3.5 w-3.5" />
-                      <span>Connect {currentFreq.toFixed(1)}</span>
-                    </>
-                  )}
-                </button>
+                {fmHardware?.available ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onTuneOfflineSignal(
+                        currentFreq,
+                        matchedOfflineSignal?.name,
+                        matchedOfflineSignal?.id,
+                      )
+                    }
+                    className="t-press mx-1 inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-90 cursor-pointer"
+                  >
+                    {isOfflinePlayingThisFreq ? (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Reconnect {currentFreq.toFixed(1)}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Radio className="h-3.5 w-3.5" />
+                        <span>Connect {currentFreq.toFixed(1)}</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <Tooltip
+                    label="No local FM receiver chip detected — search live streams on this frequency"
+                    side="top"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleFindFreqOnline(currentFreq)}
+                      className="t-press mx-1 inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-90 cursor-pointer"
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      <span>Find {currentFreq.toFixed(1)} Online</span>
+                    </button>
+                  </Tooltip>
+                )}
 
                 {isOfflinePlayingThisFreq && (
                   <Tooltip label="Disconnect offline FM" side="top">

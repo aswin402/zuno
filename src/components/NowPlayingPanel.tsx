@@ -47,6 +47,8 @@ import { isTauriRuntime, type Playlist, type RepeatMode, type Track } from '@/li
 
 const VISUALIZER_LABELS: Record<VisualizerStyleId, string> = {
   'dither-orb': 'Dither Orb',
+  'dither-heart': 'Dither Heart',
+  'dither-skull': 'Dither Skull',
   'thinking-orb': 'Thinking Orb',
   'dot-ripple': 'Ripple Dots',
   'ascii-orb': 'ASCII Orb',

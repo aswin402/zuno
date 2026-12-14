@@ -3690,6 +3690,8 @@ export default function App() {
             onCycleVisualizer={() => {
               const order = [
                 'dither-orb',
+                'dither-heart',
+                'dither-skull',
                 'thinking-orb',
                 'dot-ripple',
                 'ascii-orb',

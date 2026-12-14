@@ -1935,6 +1935,8 @@ export function CustomizePage({
                   {(
                     [
                       { id: 'dither-orb', label: 'Dither Orb', desc: '1-bit Bayer pixel orb', recommended: true },
+                      { id: 'dither-heart', label: 'Dither Heart', desc: '1-bit Bayer pixel heart' },
+                      { id: 'dither-skull', label: 'Dither Skull', desc: '1-bit Bayer pixel skull' },
                       { id: 'thinking-orb', label: 'Thinking Orb', desc: 'Swirling ASCII currents' },
                       { id: 'dot-ripple', label: 'Ripple Dots', desc: 'ASCII sphere ripples' },
                       { id: 'ascii-orb', label: 'ASCII Orb', desc: 'Monospace 3D glyph orb' },
@@ -1985,6 +1987,52 @@ export function CustomizePage({
                                   height="3"
                                   fill="var(--primary)"
                                   fillOpacity={i < 16 ? 0.95 : i < 26 ? 0.72 : 0.45}
+                                />
+                              ))}
+                            </svg>
+                          )}
+                          {opt.id === 'dither-heart' && (
+                            <svg viewBox="0 0 36 36" className="h-11 w-11" aria-hidden="true">
+                              {[
+                                [6, 6], [10, 6], [22, 6], [26, 6],
+                                [2, 10], [6, 10], [10, 10], [14, 10], [18, 10], [22, 10], [26, 10], [30, 10],
+                                [2, 14], [6, 14], [10, 14], [14, 14], [18, 14], [22, 14], [30, 14],
+                                [6, 18], [10, 18], [14, 18], [22, 18], [26, 18],
+                                [10, 22], [14, 22], [22, 22], [28, 22],
+                                [14, 26], [18, 26], [26, 26],
+                                [16, 30], [22, 30],
+                              ].map(([x, y], i) => (
+                                <rect
+                                  key={i}
+                                  x={x}
+                                  y={y}
+                                  width="3"
+                                  height="3"
+                                  fill="var(--primary)"
+                                  fillOpacity={i < 16 ? 0.95 : i < 25 ? 0.72 : 0.45}
+                                />
+                              ))}
+                            </svg>
+                          )}
+                          {opt.id === 'dither-skull' && (
+                            <svg viewBox="0 0 36 36" className="h-11 w-11" aria-hidden="true">
+                              {[
+                                [10, 4], [14, 4], [18, 4], [22, 4],
+                                [6, 8], [10, 8], [14, 8], [18, 8], [22, 8], [26, 8],
+                                [6, 12], [10, 12], [14, 12], [18, 12], [22, 12], [26, 12],
+                                [6, 16], [16, 16], [26, 16],
+                                [6, 20], [10, 20], [22, 20], [26, 20],
+                                [10, 24], [14, 24], [18, 24], [22, 24],
+                                [10, 28], [16, 28], [22, 28], [28, 26],
+                              ].map(([x, y], i) => (
+                                <rect
+                                  key={i}
+                                  x={x}
+                                  y={y}
+                                  width="3"
+                                  height="3"
+                                  fill="var(--primary)"
+                                  fillOpacity={i < 16 ? 0.95 : i < 25 ? 0.74 : 0.48}
                                 />
                               ))}
                             </svg>

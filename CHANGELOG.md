@@ -5,6 +5,22 @@ All notable changes to **Zuno** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.41] — 2026-12-14
+
+Added **Dither Heart** and **Dither Skull** 1-bit Bayer pixel visualizers, one-click Analog FM Dial online frequency lookup when no USB RF receiver is connected, and automatic ALSA USB capture piping for Linux V4L2 FM dongles.
+
+### Added
+- **Dither Orb Shape Variants (`src/components/NowPlayingVisualizer.tsx`, `src/pages/CustomizePage.tsx`, `src/components/MobileCustomizeView.tsx`, `crates/zuno-core/src/settings.rs`)**:
+  - **Dither Heart (`dither-heart`)**: 1-bit Bayer 4×4 square-pixel 3D heart silhouette with orbiting top-left key lighting, diagonal checkerboard shading, bass-synced heartbeat pulse, and dispersing shadow-rim pixels on beats.
+  - **Dither Skull (`dither-skull`)**: 1-bit Bayer 4×4 square-pixel 3D skull with sculpted cranium, cheekbones, carved eye sockets (with subtle bass-drop eye glint), inverted-heart nasal cavity, bass-reactive carved jaw teeth, and dispersing shadow-rim pixels.
+  - Both variants support Theme, RGB, Neon, Spectrum, and Mono color modes, inline pixel-art previews in Customize Studio, mobile/desktop quick-cycling, and live MCP configuration (`zuno-mcp` `update_settings`).
+
+### Fixed
+- **Offline FM Dial Fallback & Linux V4L2 USB Audio Capture (`src/pages/RadioPage.tsx`, `crates/zuno-audio/src/radio.rs`)**:
+  - When no local RF receiver chip (RTL-SDR or V4L2 USB tuner) is detected, the Analog FM Dial primary button now switches cleanly to **Find {freq} Online**, opening Discover pre-searched for that exact FM frequency instead of failing with a missing-hardware error.
+  - Added automatic ALSA USB FM capture device detection (`arecord -l`) for Linux V4L2 USB FM tuners (`/dev/radio0`, e.g. Silicon Labs Si470x / RadioShark) so tuned V4L2 dongles stream 48 kHz PCM directly through Rodio, EQ, and live FFT visualizers.
+  - Improved `fm_hardware_status` diagnostics to flag missing `v4l-utils` (`v4l2-ctl`) cleanly when `/dev/radio*` is present.
+
 ## [0.0.40] — 2026-12-14
 
 Fixed visualizer orb drift, stalling, crossfade spectrum fighting, and ceiling saturation so every orb stays crisply locked to the song's beats over long listening sessions.

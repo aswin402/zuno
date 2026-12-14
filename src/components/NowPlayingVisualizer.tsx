@@ -170,6 +170,46 @@ function hash2d(gx: number, gy: number): number {
   return n - Math.floor(n)
 }
 
+function smin(a: number, b: number, k: number): number {
+  const h = Math.max(k - Math.abs(a - b), 0) / k
+  return Math.min(a, b) - h * h * k * 0.25
+}
+
+function sdEllipse(px: number, py: number, rx: number, ry: number): number {
+  const k0 = Math.hypot(px / rx, py / ry)
+  if (k0 < 1e-6) return -Math.min(rx, ry)
+  const k1 = Math.hypot(px / (rx * rx), py / (ry * ry))
+  return (k0 * (k0 - 1)) / k1
+}
+
+function sdRoundBox(px: number, py: number, bx: number, by: number, r: number): number {
+  const qx = Math.abs(px) - bx
+  const qy = Math.abs(py) - by
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r
+}
+
+/** Exact Euclidean 2D signed distance field for a balanced heart centered in [-1, 1] (y down). */
+function sdHeart(px: number, py: number): number {
+  const hx = Math.abs(px) * 0.62
+  const hy = 0.552 - py * 0.58
+  if (hx + hy > 1.0) {
+    return (Math.hypot(hx - 0.25, hy - 0.75) - Math.SQRT2 * 0.25) / 0.58
+  }
+  const m = 0.5 * Math.max(hx + hy, 0)
+  const d1 = hx * hx + (hy - 1.0) * (hy - 1.0)
+  const d2 = (hx - m) * (hx - m) + (hy - m) * (hy - m)
+  return (Math.sqrt(Math.min(d1, d2)) * (hx >= hy ? 1 : -1)) / 0.58
+}
+
+/** Sculpted 2D outer silhouette SDF for a skull centered in [-1, 1] (y down). */
+function sdSkullOuter(px: number, py: number, jawDrop: number): number {
+  const ax = Math.abs(px)
+  const cranium = sdEllipse(px, py + 0.26, 0.84, 0.64)
+  const cheek = sdEllipse(ax - 0.52, py - 0.12, 0.32, 0.24)
+  const jaw = sdRoundBox(px, py - (0.52 + jawDrop), 0.34, 0.22, 0.12)
+  return smin(smin(cranium, cheek, 0.12), jaw, 0.13)
+}
+
 function readPalette(colorMode: VisualizerColorId, mode: ThemeMode): PaletteRgb {
   const cs = getComputedStyle(document.documentElement)
   const fallbackFg: Rgb = mode === 'light' ? [15, 15, 18] : [250, 250, 250]
@@ -287,10 +327,10 @@ function synthGroove(
  *
  * - Native (Tauri Desktop & Android): reads live 1024-pt Rust FFT telemetry (`zunoApi.audioLevels()`).
  * - Web browser: reads real Web Audio `AnalyserNode` spectrum (`readSpectrumData`).
- * - Supports 8 pixel, ASCII, and spectrum styles: Dither Orb (1-bit Bayer pixel sphere),
- *   Thinking Orb (ASCII 3D orbital currents), Ripple Dots (ASCII 3D sphere fabric ripples),
- *   ASCII Orb, Pixel Matrix, ASCII Wave, Wave Bars, and Bass Ring — all with Theme, RGB,
- *   Neon, Spectrum, and Mono color modes.
+ * - Supports 10 pixel, ASCII, and spectrum styles: Dither Orb, Dither Heart, Dither Skull
+ *   (1-bit Bayer 4x4 square-pixel 3D silhouettes), Thinking Orb (ASCII 3D orbital currents),
+ *   Ripple Dots (ASCII 3D sphere fabric ripples), ASCII Orb, Pixel Matrix, ASCII Wave,
+ *   Wave Bars, and Bass Ring — all with Theme, RGB, Neon, Spectrum, and Mono color modes.
  */
 export function NowPlayingVisualizer({
   styleVariant,
@@ -562,6 +602,295 @@ export function NowPlayingVisualizer({
             const shadowSide = -(nxBase * lx + nyBase * ly)
             if (shadowSide < -0.1) continue
             const falloff = Math.max(0, 1 - (dist - 1) / Math.max(0.12, maxDisp - 1))
+            const spark = hash2d(gx + sparkFrame, gy)
+            const driftMask =
+              Math.sin(gx * 0.7 - wavePhase) * Math.cos(gy * 0.7 - wavePhase) * 0.5 + 0.5
+            const prob =
+              falloff *
+              falloff *
+              (0.22 + shadowSide * 0.45) *
+              (0.32 + sEnergy * 0.6 + beatPulse * 0.7)
+            if (spark * 0.65 + driftMask * 0.35 < prob && bayer < 0.65) {
+              const col = isMultiColor
+                ? sampleColorAt((nxBase * 0.3 + nyBase * 0.3 + 1) % 1, cPhase)
+                : monoColor
+              ctx.fillStyle = rgba(col, presence * (0.55 + falloff * 0.45))
+              ctx.fillRect(px, py, pix, pix)
+            }
+          }
+        }
+      }
+    }
+
+    /**
+     * 1b. Dither Heart:
+     * 1-bit Bayer 4x4 square-pixel 3D heart silhouette using the exact same top-left lighting,
+     * diagonal checkerboard shading, heartbeat bass expansion, and dispersing shadow pixels.
+     */
+    const drawDitherHeart = (cPhase: number) => {
+      const cx = width * 0.5
+      const cy = height * 0.5
+      const minDim = Math.min(width, height)
+      const cell = Math.max(3, Math.min(6, Math.round(minDim / 52)))
+      const pix = Math.max(2, cell - (cell >= 5 ? 1 : 0))
+      const reactivePulse = Math.min(1, sBass * 0.72 + beatPulse * 0.78)
+      const scaleR = Math.min(
+        minDim * 0.44,
+        minDim * (0.31 + reactivePulse * 0.105 * gain),
+      )
+      const presence = 0.72 + activity * 0.28
+
+      const lxRaw = -0.48 + Math.cos(orbitPhase) * 0.22
+      const lyRaw = -0.46 + Math.sin(orbitPhase) * 0.2
+      const lzRaw = 0.78
+      const lLen = Math.hypot(lxRaw, lyRaw, lzRaw)
+      const lx = lxRaw / lLen
+      const ly = lyRaw / lLen
+      const lz = lzRaw / lLen
+
+      const halfGrid = Math.ceil((scaleR * 1.32) / cell)
+      const snapCx = Math.round(cx)
+      const snapCy = Math.round(cy)
+      const monoColor = colorMode === 'mono' ? palette.fg : palette.primary
+      const sparkFrame = Math.floor(sparkAccum) % 4096
+      const eps = 0.035
+
+      const heartZ = (x: number, y: number): number => {
+        const d = sdHeart(x, y)
+        if (d >= 0) return 0
+        const t = Math.min(1, -d / 0.62)
+        return Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)))
+      }
+
+      for (let gy = -halfGrid; gy <= halfGrid; gy++) {
+        const nyBase = (gy * cell) / scaleR
+        if (nyBase < -1.32 || nyBase > 1.32) continue
+
+        for (let gx = -halfGrid; gx <= halfGrid; gx++) {
+          const nxBase = (gx * cell) / scaleR
+          if (nxBase < -1.32 || nxBase > 1.32) continue
+
+          const ang = Math.atan2(nyBase, nxBase)
+          const bIdx = Math.floor((((ang + Math.PI) / TAU) % 1) * BANDS) % BANDS
+          const band = smoothBands[bIdx] * gain
+
+          // Subtle audio-locked contour flex while preserving the crisp iconic heart silhouette
+          const flex =
+            activity *
+            (band * 0.055 +
+              beatPulse * 0.032 +
+              Math.sin(ang * 3 + wavePhase) * (0.012 + sEnergy * 0.02))
+          const sd = sdHeart(nxBase, nyBase) - flex
+
+          const bx = ((gx % 4) + 4) % 4
+          const by = ((gy % 4) + 4) % 4
+          const bayer = BAYER_4X4[by * 4 + bx]
+
+          const px = snapCx + gx * cell - Math.floor(pix * 0.5)
+          const py = snapCy + gy * cell - Math.floor(pix * 0.5)
+
+          if (sd <= 0) {
+            const dzdx = (heartZ(nxBase + eps, nyBase) - heartZ(nxBase - eps, nyBase)) / (2 * eps)
+            const dzdy = (heartZ(nxBase, nyBase + eps) - heartZ(nxBase, nyBase - eps)) / (2 * eps)
+            const nLen = Math.hypot(-dzdx, -dzdy, 1.15)
+            const nx = -dzdx / nLen
+            const ny = -dzdy / nLen
+            const nz = 1.15 / nLen
+
+            const ndotl = Math.max(0, nx * lx + ny * ly + nz * lz)
+            const wave =
+              Math.sin(nxBase * 5.0 + nyBase * 3.8 + wavePhase * 2) *
+              (0.03 + activity * (band * 0.18 + beatPulse * 0.14))
+            const lum = Math.max(
+              0,
+              Math.min(1, 0.14 + Math.pow(ndotl, 0.85) * 0.8 + wave + reactivePulse * 0.15 * gain),
+            )
+
+            if (lum > bayer) {
+              if (isMultiColor) {
+                const u = (nxBase * 0.32 + nyBase * 0.28 + 0.5 + 1) % 1
+                const col =
+                  lum > 0.84
+                    ? mixRgb(sampleColorAt(u, cPhase), palette.fg, 0.35)
+                    : sampleColorAt(u, cPhase)
+                ctx.fillStyle = rgba(col, presence)
+              } else {
+                ctx.fillStyle = rgba(monoColor, presence)
+              }
+              ctx.fillRect(px, py, pix, pix)
+            }
+          } else {
+            const maxDisp = 0.2 + reactivePulse * 0.2 * gain
+            if (sd > maxDisp) continue
+            const shadowSide = -(nxBase * lx + nyBase * ly)
+            if (shadowSide < -0.1) continue
+            const falloff = Math.max(0, 1 - sd / Math.max(0.12, maxDisp))
+            const spark = hash2d(gx + sparkFrame, gy)
+            const driftMask =
+              Math.sin(gx * 0.7 - wavePhase) * Math.cos(gy * 0.7 - wavePhase) * 0.5 + 0.5
+            const prob =
+              falloff *
+              falloff *
+              (0.22 + shadowSide * 0.45) *
+              (0.32 + sEnergy * 0.6 + beatPulse * 0.75)
+            if (spark * 0.65 + driftMask * 0.35 < prob && bayer < 0.65) {
+              const col = isMultiColor
+                ? sampleColorAt((nxBase * 0.3 + nyBase * 0.3 + 1) % 1, cPhase)
+                : monoColor
+              ctx.fillStyle = rgba(col, presence * (0.55 + falloff * 0.45))
+              ctx.fillRect(px, py, pix, pix)
+            }
+          }
+        }
+      }
+    }
+
+    /**
+     * 1c. Dither Skull:
+     * 1-bit Bayer 4x4 square-pixel 3D skull with sculpted cranium, cheekbones, carved eye sockets
+     * (with subtle beat-kick glint), nasal cavity, bass-reactive jaw/teeth notches, and dispersing
+     * shadow-rim pixels matching Dither Orb's iconic monochrome/RGB pixel aesthetic.
+     */
+    const drawDitherSkull = (cPhase: number) => {
+      const cx = width * 0.5
+      const cy = height * 0.5
+      const minDim = Math.min(width, height)
+      const cell = Math.max(3, Math.min(6, Math.round(minDim / 52)))
+      const pix = Math.max(2, cell - (cell >= 5 ? 1 : 0))
+      const reactivePulse = Math.min(1, sBass * 0.72 + beatPulse * 0.68)
+      const scaleR = Math.min(
+        minDim * 0.44,
+        minDim * (0.325 + reactivePulse * 0.085 * gain),
+      )
+      const jawDrop = (sBass * 0.042 + beatPulse * 0.068) * gain * activity
+      const presence = 0.72 + activity * 0.28
+
+      const lxRaw = -0.38 + Math.cos(orbitPhase) * 0.2
+      const lyRaw = -0.4 + Math.sin(orbitPhase) * 0.18
+      const lzRaw = 0.84
+      const lLen = Math.hypot(lxRaw, lyRaw, lzRaw)
+      const lx = lxRaw / lLen
+      const ly = lyRaw / lLen
+      const lz = lzRaw / lLen
+
+      const halfGrid = Math.ceil((scaleR * 1.32) / cell)
+      const snapCx = Math.round(cx)
+      const snapCy = Math.round(cy)
+      const monoColor = colorMode === 'mono' ? palette.fg : palette.primary
+      const sparkFrame = Math.floor(sparkAccum) % 4096
+      const eps = 0.035
+      // Guarantee every tooth gap & beat-eye glint stays at least ~1 crisp pixel wide at any size
+      const slitHalf = Math.max(0.042, (cell * 0.58) / scaleR)
+      const glintR = Math.max(0.048, (cell * 0.7) / scaleR)
+
+      const skullZ = (x: number, y: number): number => {
+        const d = sdSkullOuter(x, y, jawDrop)
+        if (d >= 0) return 0
+        const t = Math.min(1, -d / 0.58)
+        return Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)))
+      }
+
+      for (let gy = -halfGrid; gy <= halfGrid; gy++) {
+        const nyBase = (gy * cell) / scaleR
+        if (nyBase < -1.26 || nyBase > 1.28) continue
+
+        for (let gx = -halfGrid; gx <= halfGrid; gx++) {
+          const nxBase = (gx * cell) / scaleR
+          if (nxBase < -1.24 || nxBase > 1.24) continue
+
+          const ang = Math.atan2(nyBase, nxBase)
+          const bIdx = Math.floor((((ang + Math.PI) / TAU) % 1) * BANDS) % BANDS
+          const band = smoothBands[bIdx] * gain
+
+          const flex =
+            activity *
+            (band * 0.036 + Math.sin(ang * 3 + wavePhase) * (0.008 + sEnergy * 0.015))
+          const sd = sdSkullOuter(nxBase, nyBase, jawDrop) - flex
+
+          const bx = ((gx % 4) + 4) % 4
+          const by = ((gy % 4) + 4) % 4
+          const bayer = BAYER_4X4[by * 4 + bx]
+
+          const px = snapCx + gx * cell - Math.floor(pix * 0.5)
+          const py = snapCy + gy * cell - Math.floor(pix * 0.5)
+
+          if (sd <= 0) {
+            const ax = Math.abs(nxBase)
+
+            // Carved eye sockets (slightly angled outward for classic anatomical silhouette)
+            const ex = ax - 0.33
+            const ey = nyBase + 0.01
+            const rxE = ex * 0.99 - ey * 0.12
+            const ryE = ex * 0.12 + ey * 0.99
+            const eyeSdf = sdEllipse(rxE, ryE, 0.2, 0.175)
+
+            if (eyeSdf < 0) {
+              // Subtle beat-kick pinpoint eye glint on heavy bass drops
+              if (beatPulse > 0.32 && Math.hypot(ex, ey) < glintR) {
+                const col = isMultiColor
+                  ? sampleColorAt((0.5 + cPhase) % 1, cPhase)
+                  : monoColor
+                ctx.fillStyle = rgba(col, presence)
+                ctx.fillRect(px, py, pix, pix)
+              }
+              continue
+            }
+
+            // Carved inverted-heart nasal cavity
+            const noseTop = sdEllipse(ax, nyBase - 0.25, 0.076, 0.095)
+            const noseLobe = Math.hypot(ax - 0.042, nyBase - 0.3) - 0.048
+            const noseSdf = Math.min(noseTop, noseLobe)
+            if (noseSdf < 0) continue
+
+            // Carved vertical teeth notches forming 4 bold skull teeth along the lower jaw
+            if (nyBase >= 0.55 + jawDrop) {
+              const inToothSlit = ax < slitHalf || Math.abs(ax - 0.21) < slitHalf
+              if (inToothSlit) continue
+            }
+
+            const dzdx = (skullZ(nxBase + eps, nyBase) - skullZ(nxBase - eps, nyBase)) / (2 * eps)
+            const dzdy = (skullZ(nxBase, nyBase + eps) - skullZ(nxBase, nyBase - eps)) / (2 * eps)
+            const nLen = Math.hypot(-dzdx, -dzdy, 1.15)
+            const nx = -dzdx / nLen
+            const ny = -dzdy / nLen
+            const nz = 1.15 / nLen
+
+            const ndotl = Math.max(0, nx * lx + ny * ly + nz * lz)
+            // Subtle bony rim lift around eye sockets, nose & jaw teeth so features stay sharp
+            const socketRim =
+              (eyeSdf < 0.11 ? 0.24 : 0) +
+              (noseSdf < 0.07 ? 0.16 : 0) +
+              (nyBase > 0.5 + jawDrop ? 0.26 : 0)
+            const wave =
+              Math.sin(nxBase * 5.0 + nyBase * 3.8 + wavePhase * 2) *
+              (0.028 + activity * (band * 0.16 + beatPulse * 0.12))
+            const lum = Math.max(
+              0,
+              Math.min(
+                1,
+                0.14 + Math.pow(ndotl, 0.85) * 0.78 + socketRim + wave + reactivePulse * 0.14 * gain,
+              ),
+            )
+
+            if (lum > bayer) {
+              if (isMultiColor) {
+                const u = (nxBase * 0.32 + nyBase * 0.28 + 0.5 + 1) % 1
+                const col =
+                  lum > 0.84
+                    ? mixRgb(sampleColorAt(u, cPhase), palette.fg, 0.35)
+                    : sampleColorAt(u, cPhase)
+                ctx.fillStyle = rgba(col, presence)
+              } else {
+                ctx.fillStyle = rgba(monoColor, presence)
+              }
+              ctx.fillRect(px, py, pix, pix)
+            }
+          } else {
+            const maxDisp = 0.2 + reactivePulse * 0.18 * gain
+            if (sd > maxDisp) continue
+            const shadowSide = -(nxBase * lx + nyBase * ly)
+            if (shadowSide < -0.1) continue
+            const falloff = Math.max(0, 1 - sd / Math.max(0.12, maxDisp))
             const spark = hash2d(gx + sparkFrame, gy)
             const driftMask =
               Math.sin(gx * 0.7 - wavePhase) * Math.cos(gy * 0.7 - wavePhase) * 0.5 + 0.5
@@ -1141,6 +1470,8 @@ export function NowPlayingVisualizer({
       (cPhase: number, dt: number) => void
     > = {
       'dither-orb': (cPhase) => drawDitherOrb(cPhase),
+      'dither-heart': (cPhase) => drawDitherHeart(cPhase),
+      'dither-skull': (cPhase) => drawDitherSkull(cPhase),
       'thinking-orb': (cPhase) => drawThinkingOrb(cPhase),
       'dot-ripple': (cPhase) => drawDotRipple(cPhase),
       'ascii-orb': (cPhase) => drawAsciiOrb(cPhase),

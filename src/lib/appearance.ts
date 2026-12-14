@@ -71,6 +71,8 @@ export type PlayingStyleId = 'pulse' | 'equalizer' | 'pulse-bars' | 'minimal'
 export type PlayButtonStyleId = 'classic' | 'waveform' | 'vinyl'
 export type VisualizerStyleId =
   | 'dither-orb'
+  | 'dither-heart'
+  | 'dither-skull'
   | 'thinking-orb'
   | 'dot-ripple'
   | 'ascii-orb'
@@ -612,6 +614,8 @@ const VALID_THEME_SET: ReadonlySet<ThemeId> = new Set(THEME_PRESETS.map((t) => t
 
 const VALID_VISUALIZER_SET: ReadonlySet<VisualizerStyleId> = new Set([
   'dither-orb',
+  'dither-heart',
+  'dither-skull',
   'thinking-orb',
   'dot-ripple',
   'ascii-orb',

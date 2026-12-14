@@ -260,6 +260,8 @@ export function MobileCustomizeView({
   }
   const vizLabels: Record<VisualizerStyleId, string> = {
     'dither-orb': 'Dither Orb',
+    'dither-heart': 'Dither Heart',
+    'dither-skull': 'Dither Skull',
     'thinking-orb': 'Thinking Orb',
     'dot-ripple': 'Ripple Dots',
     'ascii-orb': 'ASCII Orb',
@@ -1193,6 +1195,8 @@ export function MobileCustomizeView({
                   {(
                     [
                       { id: 'dither-orb', label: 'Dither Orb' },
+                      { id: 'dither-heart', label: 'Dither Heart' },
+                      { id: 'dither-skull', label: 'Dither Skull' },
                       { id: 'thinking-orb', label: 'Thinking Orb' },
                       { id: 'dot-ripple', label: 'Ripple Dots' },
                       { id: 'ascii-orb', label: 'ASCII Orb' },

@@ -847,6 +847,7 @@ impl FmTunerManager {
     /// Detect available real offline FM hardware (RTL-SDR USB dongles / Linux V4L2 `/dev/radio*`).
     pub fn hardware_status(&self) -> FmHardwareStatus {
         let rtl_fm_installed = find_in_path("rtl_fm");
+        let v4l2_ctl_installed = find_in_path("v4l2-ctl");
         let usb_sdr_detected = detect_usb_rtl_sdr();
         let v4l2_devices = detect_v4l2_radio_devices();
         let active_freq_mhz = self.active_freq();
@@ -873,9 +874,15 @@ impl FmTunerManager {
                         "RTL-SDR USB receiver ready ({FM_MIN_MHZ:.1}–{FM_MAX_MHZ:.1} MHz)."
                     ),
                 ),
-                (_, _, Some(dev)) => (
+                (_, _, Some(dev)) if v4l2_ctl_installed => (
                     FmBackend::V4l2,
                     format!("V4L2 FM tuner ready on {dev}."),
+                ),
+                (_, _, Some(dev)) => (
+                    FmBackend::None,
+                    format!(
+                        "V4L2 FM tuner detected on {dev} — install `v4l-utils` (`v4l2-ctl`) to tune offline FM."
+                    ),
                 ),
                 (false, true, None) => (
                     FmBackend::None,
@@ -1034,7 +1041,66 @@ impl FmTunerManager {
                 configure_hidden_command(&mut unmute);
                 let _ = unmute.status();
 
+                // Most USB V4L2 FM dongles (Si470x, RadioShark, etc.) expose a companion USB
+                // ALSA capture device rather than routing audio straight to speakers. Pipe it
+                // into Rodio/EQ/FFT when detected so playback & visualizers work out of the box.
+                let mut capture_child: Option<Child> = None;
+                if let Some(alsa_dev) = detect_v4l2_radio_alsa_capture() {
+                    if find_in_path("arecord") {
+                        let rate_str = ONLINE_STREAM_SAMPLE_RATE.to_string();
+                        let ch_str = ONLINE_STREAM_CHANNELS.to_string();
+                        let mut rec = Command::new("arecord");
+                        rec.args([
+                            "-q",
+                            "-D",
+                            &alsa_dev,
+                            "-f",
+                            "S16_LE",
+                            "-r",
+                            &rate_str,
+                            "-c",
+                            &ch_str,
+                            "-t",
+                            "raw",
+                        ])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped());
+                        configure_hidden_command(&mut rec);
+                        if let Ok(mut child) = rec.spawn() {
+                            std::thread::sleep(std::time::Duration::from_millis(120));
+                            let alive = matches!(child.try_wait(), Ok(None));
+                            if alive {
+                                if let Some(mut stderr) = child.stderr.take() {
+                                    std::thread::spawn(move || {
+                                        let mut sink = [0u8; 512];
+                                        while matches!(stderr.read(&mut sink), Ok(n) if n > 0) {}
+                                    });
+                                }
+                                if let Some(stdout) = child.stdout.take() {
+                                    if service
+                                        .play_pcm_stream(
+                                            Box::new(stdout),
+                                            ONLINE_STREAM_SAMPLE_RATE,
+                                            ONLINE_STREAM_CHANNELS,
+                                        )
+                                        .is_ok()
+                                    {
+                                        capture_child = Some(child);
+                                    } else {
+                                        let _ = child.kill();
+                                        let _ = child.wait();
+                                    }
+                                }
+                            } else {
+                                let _ = child.wait();
+                            }
+                        }
+                    }
+                }
+
                 if let Ok(mut st) = self.inner.lock() {
+                    st.child = capture_child;
                     st.active_freq_mhz = Some(rounded_freq);
                     st.active_backend = Some(FmBackend::V4l2);
                     st.active_v4l2_device = Some(dev);
@@ -1535,6 +1601,68 @@ fn detect_v4l2_radio_devices() -> Vec<String> {
     }
 }
 
+/// Parse `arecord -l` output and return an ALSA `plughw:<card>,<dev>` target if a USB FM
+/// receiver capture interface (e.g. Silicon Labs Si470x, RadioShark, USB FM Radio) is listed.
+fn parse_alsa_radio_capture_device(arecord_output: &str) -> Option<String> {
+    const RADIO_HINTS: &[&str] = &[
+        "fm radio",
+        "fm tuner",
+        "si470",
+        "radioshark",
+        "radio shark",
+        "usb radio",
+        "radio [",
+        ": radio",
+    ];
+    for line in arecord_output.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if !lower.starts_with("card ") {
+            continue;
+        }
+        if !RADIO_HINTS.iter().any(|hint| lower.contains(hint)) {
+            continue;
+        }
+        let card_num = lower
+            .strip_prefix("card ")
+            .and_then(|rest| rest.split(':').next())
+            .and_then(|s| s.trim().parse::<u32>().ok())?;
+        let dev_num = lower
+            .split("device ")
+            .nth(1)
+            .and_then(|rest| rest.split(':').next())
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        return Some(format!("plughw:{card_num},{dev_num}"));
+    }
+    None
+}
+
+fn detect_v4l2_radio_alsa_capture() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if !find_in_path("arecord") {
+            return None;
+        }
+        let mut cmd = Command::new("arecord");
+        cmd.arg("-l")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        configure_hidden_command(&mut cmd);
+        let out = cmd.output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        parse_alsa_radio_capture_device(&text)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 fn detect_usb_rtl_sdr() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -1959,5 +2087,35 @@ mod tests {
         assert!(is_playlist_url("https://example.com/listen.pls?token=1"));
         assert!(is_hls_url("https://example.com/live/playlist.m3u8?auth=ok"));
         assert!(!is_playlist_url("https://example.com/live/playlist.m3u8"));
+    }
+
+    #[test]
+    fn parses_v4l2_alsa_radio_capture_device() {
+        let laptop_only = "\
+**** List of CAPTURE Hardware Devices ****
+card 1: Generic_1 [HD-Audio Generic], device 0: ALC256 Analog [ALC256 Analog]
+  Subdevices: 1/1
+card 2: acp [acp], device 0: DMIC capture dmic-hifi-0 []
+";
+        assert_eq!(parse_alsa_radio_capture_device(laptop_only), None);
+
+        let with_si470x = "\
+**** List of CAPTURE Hardware Devices ****
+card 1: Generic_1 [HD-Audio Generic], device 0: ALC256 Analog [ALC256 Analog]
+card 3: Radio [Silicon Labs FM Radio], device 0: USB Audio [USB Audio]
+  Subdevices: 1/1
+";
+        assert_eq!(
+            parse_alsa_radio_capture_device(with_si470x).as_deref(),
+            Some("plughw:3,0")
+        );
+
+        let with_shark = "\
+card 2: radioSHARK [Griffin radioSHARK], device 1: USB Audio [USB Audio]
+";
+        assert_eq!(
+            parse_alsa_radio_capture_device(with_shark).as_deref(),
+            Some("plughw:2,1")
+        );
     }
 }
