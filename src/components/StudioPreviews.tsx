@@ -1152,23 +1152,9 @@ export function VisualizerLivePreview({
   onTogglePlay: () => void
 }) {
   const [kickPulse, setKickPulse] = useState(0)
-  const isAmbient = settings.visualizerStyle === 'aurora-pulse'
 
   return (
     <div className="relative flex h-[240px] w-full max-w-xl flex-col items-center justify-between overflow-hidden rounded-2xl border border-border bg-card px-5 py-4 shadow-md">
-      {isAmbient && (
-        <NowPlayingVisualizer
-          styleVariant="aurora-pulse"
-          colorMode={settings.visualizerColor}
-          intensity={settings.visualizerIntensity}
-          mode={settings.mode}
-          isPlaying={isPlaying}
-          demo
-          kickPulse={kickPulse}
-          className="absolute inset-0 z-0 h-full w-full"
-        />
-      )}
-
       <div className="relative z-10 flex w-full items-center justify-between">
         <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
           Now Playing · {settings.visualizerStyle}
@@ -1205,7 +1191,7 @@ export function VisualizerLivePreview({
           <p className="font-mono text-[11px] text-muted-foreground/75">
             Minimal typography mode — visualizer off
           </p>
-        ) : !isAmbient ? (
+        ) : (
           <NowPlayingVisualizer
             styleVariant={settings.visualizerStyle}
             colorMode={settings.visualizerColor}
@@ -1214,9 +1200,9 @@ export function VisualizerLivePreview({
             isPlaying={isPlaying}
             demo
             kickPulse={kickPulse}
-            className="h-[118px] w-full max-w-[360px]"
+            className="h-[126px] w-full max-w-[360px]"
           />
-        ) : null}
+        )}
       </div>
 
       <div className="relative z-10 text-center">

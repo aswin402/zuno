@@ -1222,7 +1222,17 @@ export function RadioPage({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!fmHardware?.available && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('online')}
+                    className="t-press inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 cursor-pointer"
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>Online FM</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onRefreshHardware}
@@ -1236,7 +1246,7 @@ export function RadioPage({
                   onClick={() => setHwGuideOpen((v) => !v)}
                   className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-background px-3 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
                 >
-                  <span>Setup</span>
+                  <span>Info</span>
                   <AccordionChevron open={hwGuideOpen} />
                 </button>
               </div>
@@ -1244,31 +1254,20 @@ export function RadioPage({
 
             <AccordionPanel open={hwGuideOpen}>
               <div className="mt-3.5 space-y-2 border-t border-border/70 pt-3.5 text-xs text-muted-foreground">
-                <p className="font-medium text-foreground">
-                  How real zero-internet Offline FM works on desktop:
-                </p>
-                <ul className="list-disc space-y-1 pl-4">
+                <ul className="list-disc space-y-1.5 pl-4">
                   <li>
-                    <strong>RTL-SDR USB Dongle (Recommended)</strong>: Plug in any RTL2832U / RTL2838 USB tuner and install{' '}
+                    <strong>Laptop / Desktop</strong>: Standard 3.5mm headset jacks do not contain an FM receiver chip. Plug in an <strong>RTL-SDR USB dongle</strong> with{' '}
                     <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                       rtl-sdr
                     </code>{' '}
-                    (<code className="font-mono text-[11px]">rtl_fm</code>). Zuno streams live WBFM audio directly into the Rust Equalizer &amp; Visualizer with zero internet.
-                  </li>
-                  <li>
-                    <strong>Linux V4L2 FM Tuner</strong>: USB/PCI FM cards exposing{' '}
+                    or a USB V4L2 tuner (
                     <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                       /dev/radio0
-                    </code>{' '}
-                    with{' '}
-                    <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                      v4l-utils
-                    </code>{' '}
-                    are tuned automatically.
+                    </code>
+                    ).
                   </li>
                   <li>
-                    <strong>No tuner plugged in right now?</strong> You can still dial and mark all your local FM frequencies below — they are stored offline in{' '}
-                    <code className="font-mono text-[11px]">~/zuno/.zuno/radio.json</code> and ready whenever you connect hardware.
+                    <strong>Android</strong>: Android restricts built-in FM chips to OEM system apps, so wired headsets cannot supply off-air FM to third-party apps. Use <strong>Online FM</strong> for live stations.
                   </li>
                 </ul>
               </div>

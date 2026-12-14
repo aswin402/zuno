@@ -8,7 +8,7 @@
 
 Built for **Linux & Android** with minimal RAM, CPU, and storage footprint — zero cloud lock-in, zero duplicate audio files, and native **Model Context Protocol (MCP)** support.
 
-[![Version](https://img.shields.io/badge/version-0.0.37-fafafa?style=flat-square&labelColor=18181b)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.0.38-fafafa?style=flat-square&labelColor=18181b)](./CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/Rust-2024-fafafa?style=flat-square&labelColor=18181b)](https://www.rust-lang.org/)
 [![React](https://img.shields.io/badge/React-19-fafafa?style=flat-square&labelColor=18181b)](https://react.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4-fafafa?style=flat-square&labelColor=18181b)](https://tailwindcss.com/)
@@ -138,7 +138,7 @@ Build and install the standalone native **Zuno** desktop app (`~/.local/bin/zuno
 ```bash
 npm install
 npm run build
-cargo build --release -p zuno -p zuno-mcp
+forge build --release -p zuno -p zuno-mcp
 ./scripts/install-linux.sh
 ```
 
@@ -161,14 +161,14 @@ Drop your audio files into `~/zuno/songs/` and close the window while playing to
 ## Development Quick Start
 
 ### Prerequisites
-- **Rust** (1.85+ / Edition 2024) + ALSA dev headers on Linux (`libasound2-dev`)
+- **Rust** (1.85+ / Edition 2024) + **[Forge](https://github.com/0xtlt/forge)** (`forge`, drop-in Cargo replacement — `cargo` also works) + ALSA dev headers on Linux (`libasound2-dev`)
 - **Node.js** 20+ (or **Bun**)
 
 ### 1. Build & Test the Rust Engine
 
 ```bash
-cargo test --workspace
-cargo build --release -p zuno-mcp
+forge test --workspace
+forge build --release -p zuno-mcp
 ```
 
 ### 2. Run the Web UI + Backend Locally

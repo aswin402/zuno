@@ -80,11 +80,29 @@ jobs:
           npm ci
           npm run build
 
+      - name: Setup Forge (Rust build acceleration on Linux & macOS)
+        if: runner.os == 'Linux' || (runner.os == 'macOS' && matrix.rust_target == 'aarch64-apple-darwin')
+        shell: bash
+        run: |
+          if curl -fsSL https://raw.githubusercontent.com/0xtlt/forge/main/install.sh | sh; then
+            echo "$HOME/.forge/bin" >> "$GITHUB_PATH"
+          else
+            echo "::warning::Forge install skipped; falling back to cargo"
+          fi
+
       - name: Build single-binary release executables
         env:
           CARGO_INCREMENTAL: '0'
           MACOSX_DEPLOYMENT_TARGET: '11.0'
-        run: cargo build --release --target ${{ matrix.rust_target }} -p zuno -p zuno-mcp
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v forge >/dev/null 2>&1 && forge doctor >/dev/null 2>&1; then
+            echo "==> Building with Forge ($(forge --forge-version | head -n1))"
+            forge build --release --target ${{ matrix.rust_target }} -p zuno -p zuno-mcp
+          else
+            cargo build --release --target ${{ matrix.rust_target }} -p zuno -p zuno-mcp
+          fi
 
       - name: Package Unix archive (tar.gz)
         if: runner.os != 'Windows'

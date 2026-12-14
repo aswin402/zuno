@@ -3689,14 +3689,14 @@ export default function App() {
             onEnsureAudioAttached={handleEnsureAudioAttached}
             onCycleVisualizer={() => {
               const order = [
-                'orb',
-                'voice-ring',
-                'mono-globe',
                 'dither-orb',
+                'thinking-orb',
+                'dot-ripple',
+                'ascii-orb',
+                'pixel-matrix',
+                'ascii-wave',
                 'wave-bars',
-                'fluid-wave',
                 'radial-ring',
-                'aurora-pulse',
                 'none',
               ] as const
               const idx = order.indexOf(appearance.visualizerStyle)

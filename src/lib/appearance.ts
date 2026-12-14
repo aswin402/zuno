@@ -70,14 +70,14 @@ export type TrackIconStyleId = 'ring' | 'filled' | 'minimal' | 'number'
 export type PlayingStyleId = 'pulse' | 'equalizer' | 'pulse-bars' | 'minimal'
 export type PlayButtonStyleId = 'classic' | 'waveform' | 'vinyl'
 export type VisualizerStyleId =
-  | 'orb'
-  | 'wave-bars'
-  | 'fluid-wave'
-  | 'radial-ring'
-  | 'voice-ring'
-  | 'mono-globe'
   | 'dither-orb'
-  | 'aurora-pulse'
+  | 'thinking-orb'
+  | 'dot-ripple'
+  | 'ascii-orb'
+  | 'pixel-matrix'
+  | 'ascii-wave'
+  | 'wave-bars'
+  | 'radial-ring'
   | 'none'
 export type VisualizerColorId = 'theme' | 'rgb' | 'neon' | 'spectrum' | 'mono'
 export type VisualizerIntensityId = 'subtle' | 'balanced' | 'dynamic'
@@ -610,6 +610,18 @@ export function resolveEffectivePalette(s: AppearanceSettings): ModePalette {
 
 const VALID_THEME_SET: ReadonlySet<ThemeId> = new Set(THEME_PRESETS.map((t) => t.id))
 
+const VALID_VISUALIZER_SET: ReadonlySet<VisualizerStyleId> = new Set([
+  'dither-orb',
+  'thinking-orb',
+  'dot-ripple',
+  'ascii-orb',
+  'pixel-matrix',
+  'ascii-wave',
+  'wave-bars',
+  'radial-ring',
+  'none',
+])
+
 const LEGACY_THEME_MIGRATION: Record<string, { theme: ThemeId; mode: ThemeMode }> = {
   'zinc-dark': { theme: 'zinc', mode: 'dark' },
   'zinc-light': { theme: 'zinc', mode: 'light' },
@@ -637,11 +649,20 @@ export function loadAppearance(): AppearanceSettings {
         ? (theme as ThemeId)
         : DEFAULT_APPEARANCE.theme
 
+    const rawViz = typeof parsed.visualizerStyle === 'string' ? parsed.visualizerStyle : undefined
+    const validVisualizer: VisualizerStyleId =
+      rawViz && VALID_VISUALIZER_SET.has(rawViz as VisualizerStyleId)
+        ? (rawViz as VisualizerStyleId)
+        : rawViz
+          ? 'dither-orb'
+          : DEFAULT_APPEARANCE.visualizerStyle
+
     return {
       ...DEFAULT_APPEARANCE,
       ...parsed,
       theme: validTheme,
       mode: mode === 'light' || mode === 'dark' ? mode : DEFAULT_APPEARANCE.mode,
+      visualizerStyle: validVisualizer,
       customColors:
         parsed.customColors && typeof parsed.customColors === 'object'
           ? (parsed.customColors as CustomColorOverrides)

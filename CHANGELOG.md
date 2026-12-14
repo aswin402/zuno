@@ -5,6 +5,31 @@ All notable changes to **Zuno** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.38] — 2026-12-14
+
+Overhauled the Now Playing visualizer collection around pixel, ASCII, and dot animations, fixed the Android lock screen player & headset button crashes using Jetpack Media (`MediaSessionCompat` + `NotificationCompat.MediaStyle`), improved Offline FM hardware diagnostics & V4L2/RTL-SDR handling, and adopted **Forge** (`0xtlt/forge`) for Rust builds and tests.
+
+### Added
+- **Pixel, ASCII & Dot Now Playing Visualizers (`src/components/NowPlayingVisualizer.tsx`, `src/lib/appearance.ts`, `src/pages/CustomizePage.tsx`, `src/components/MobileCustomizeView.tsx`, `crates/zuno-core/src/settings.rs`)**:
+  - **Dither Orb (`dither-orb`)**: Upgraded to a crisp 1-bit ordered 4×4 Bayer square-pixel sphere with top-left illumination, diagonal checkerboard transition, and dispersing pixels peeling off the shadow edge in sync with bass.
+  - **Thinking Orb (`thinking-orb`)**: 3D swirling particle/dot sphere with 260 depth-sorted luminous dots weaving along orbital thinking currents.
+  - **Ripple Dots (`dot-ripple`)**: Tactile 3D dot-lattice sphere where concentric fabric wave creases chase across the ball on every beat.
+  - **ASCII Orb (`ascii-orb`)**: Pure monospace terminal ASCII 3D sphere (` .:-=+*#%@`) with Bayer dithering and live harmonic waves.
+  - **Pixel Matrix (`pixel-matrix`)**: Retro square-pixel LED matrix equalizer with falling peak pixels.
+  - **ASCII Wave (`ascii-wave`)**: Full-stage monospace ASCII character interference wave field.
+  - Removed Sound Orb, Voice Ring, Mono Globe, Harmonic Waves, and Ambient Halo (existing saved profiles referencing removed styles migrate automatically to Dither Orb).
+- **Forge Rust Build Tooling (`scripts/zuno-build.sh`, `scripts/install-linux.sh`, `.github/workflows/release.yml`, `AGENTS.md`, `README.md`)**:
+  - Switched local scripts, documentation, and Linux/macOS CI builds to prefer **Forge** (`https://github.com/0xtlt/forge`) with automatic `cargo` fallback when Forge is not installed.
+
+### Fixed
+- **Android Lock Screen Media Widget & Headset Button Crash/Auto-Close (`scripts/patch-android-project.py`)**:
+  - Added Jetpack `androidx.media:media:1.7.0` and migrated `ZunoMediaService` to `MediaSessionCompat` + `NotificationCompat.MediaStyle` on a refreshed silent `VISIBILITY_PUBLIC` channel (`zuno_media_playback_v3`) so Android 13–15 and OEM lock screens reliably display the playing-song player card.
+  - Added an explicit exported `ZunoMediaButtonReceiver` (`BroadcastReceiver`) with broadcast `PendingIntent`s for wired headset hook (1× toggle, 2× next, 3× previous), Bluetooth AVRCP keys, and notification buttons — eliminating Android 12–15 `BackgroundServiceStartNotAllowedException` and `ForegroundServiceDidNotStartInTimeException` crashes.
+  - Kept `ZunoMediaService` foregrounded for 15 minutes while paused (instead of immediately calling `stopForeground` on pause) and mapped headset `MEDIA_STOP` to Pause so clicking headset Pause/Next/Previous never kills or auto-closes Zuno.
+- **Offline FM Diagnostics, V4L2 Unmute & RTL-SDR Startup Validation (`crates/zuno-audio/src/radio.rs`, `src/pages/RadioPage.tsx`)**:
+  - Added platform-aware diagnostics explaining why standard 3.5mm laptop jacks and third-party Android apps cannot receive off-air FM via wired headsets, plus a 1-click **Online FM** shortcut right inside the Offline FM card.
+  - Verified `rtl_fm` startup errors immediately instead of failing silently, and added V4L2 tuner unmute/mute control (`mute=0` / `mute=1`) for `/dev/radio*` devices.
+
 ## [0.0.37] — 2026-11-29
 
 Added three new audio-reactive Now Playing visualizer animations (**Voice Ring**, **Mono Globe**, and **Dither Orb**) plus live multi-color **RGB** and **Neon** color modes across every visualizer.

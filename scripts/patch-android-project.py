@@ -171,10 +171,33 @@ def patch_manifest(path: pathlib.Path, res_dir: pathlib.Path) -> str:
             '\n        <service\n'
             '            android:name=".ZunoMediaService"\n'
             '            android:enabled="true"\n'
-            '            android:exported="false"\n'
-            '            android:foregroundServiceType="mediaPlayback" />\n    '
+            '            android:exported="true"\n'
+            '            android:foregroundServiceType="mediaPlayback">\n'
+            '            <intent-filter>\n'
+            '                <action android:name="android.intent.action.MEDIA_BUTTON" />\n'
+            '            </intent-filter>\n'
+            '        </service>\n    '
         )
         xml = xml.replace("</application>", service_block + "</application>", 1)
+
+    if "ZunoMediaButtonReceiver" not in xml and "</application>" in xml:
+        media_btn_block = (
+            '\n        <receiver\n'
+            '            android:name=".ZunoMediaButtonReceiver"\n'
+            '            android:enabled="true"\n'
+            '            android:exported="true">\n'
+            '            <intent-filter>\n'
+            '                <action android:name="android.intent.action.MEDIA_BUTTON" />\n'
+            '                <action android:name="dev.zuno.player.ACTION_MEDIA_PREV" />\n'
+            '                <action android:name="dev.zuno.player.ACTION_MEDIA_PLAY" />\n'
+            '                <action android:name="dev.zuno.player.ACTION_MEDIA_PAUSE" />\n'
+            '                <action android:name="dev.zuno.player.ACTION_MEDIA_TOGGLE" />\n'
+            '                <action android:name="dev.zuno.player.ACTION_MEDIA_NEXT" />\n'
+            '                <action android:name="dev.zuno.player.ACTION_MEDIA_CLEAR" />\n'
+            '            </intent-filter>\n'
+            '        </receiver>\n    '
+        )
+        xml = xml.replace("</application>", media_btn_block + "</application>", 1)
 
     if "ZunoAppWidgetProvider" not in xml and "</application>" in xml:
         widget_block = (
@@ -629,6 +652,59 @@ class ZunoAppWidgetProvider : AppWidgetProvider() {{
     print(f"[patch-android] Wrote {widget_path}")
 
 
+def write_media_button_receiver(activity_dir: pathlib.Path, package_name: str) -> None:
+    receiver_path = activity_dir / "ZunoMediaButtonReceiver.kt"
+    code = f"""package {package_name}
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.view.KeyEvent
+
+/**
+ * BroadcastReceiver for wired headset hook, Bluetooth AVRCP media keys, and lockscreen /
+ * notification transport controls.
+ *
+ * Using an explicit Broadcast PendingIntent avoids Android 12-15
+ * `BackgroundServiceStartNotAllowedException` crashes when buttons are pressed while the
+ * screen is locked or the app is backgrounded.
+ */
+class ZunoMediaButtonReceiver : BroadcastReceiver() {{
+  override fun onReceive(context: Context, intent: Intent?) {{
+    val action = intent?.action ?: return
+    val appCtx = context.applicationContext
+    when (action) {{
+      Intent.ACTION_MEDIA_BUTTON -> {{
+        val keyEvent = extractKeyEvent(intent) ?: return
+        ZunoMediaService.handleMediaKeyEvent(appCtx, keyEvent)
+      }}
+      ZunoMediaService.ACTION_PREV -> ZunoMediaService.dispatchExternalControl(appCtx, "previous")
+      ZunoMediaService.ACTION_PLAY -> ZunoMediaService.dispatchExternalControl(appCtx, "play")
+      ZunoMediaService.ACTION_PAUSE -> ZunoMediaService.dispatchExternalControl(appCtx, "pause")
+      ZunoMediaService.ACTION_TOGGLE -> ZunoMediaService.dispatchExternalControl(appCtx, "toggle")
+      ZunoMediaService.ACTION_NEXT -> ZunoMediaService.dispatchExternalControl(appCtx, "next")
+      ZunoMediaService.ACTION_CLEAR -> ZunoMediaService.clear(appCtx)
+    }}
+  }}
+
+  companion object {{
+    @Suppress("DEPRECATION")
+    fun extractKeyEvent(intent: Intent?): KeyEvent? {{
+      if (intent == null) return null
+      return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+        intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+      }} else {{
+        intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+      }}
+    }}
+  }}
+}}
+"""
+    receiver_path.write_text(code, encoding="utf-8")
+    print(f"[patch-android] Wrote {receiver_path}")
+
+
 def write_media_service(activity_dir: pathlib.Path, package_name: str) -> None:
     service_path = activity_dir / "ZunoMediaService.kt"
     code = f"""package {package_name}
@@ -639,22 +715,19 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaMetadata
 import android.media.MediaPlayer
-import android.media.session.MediaSession
-import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -662,7 +735,13 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Base64
+import android.view.KeyEvent
+import androidx.core.app.NotificationCompat
+import androidx.media.app.NotificationCompat as MediaNotificationCompat
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -689,8 +768,12 @@ class ZunoMediaService : Service() {{
 
   companion object {{
     const val LEGACY_CHANNEL_ID = "zuno_media_playback"
-    const val CHANNEL_ID = "zuno_media_playback_v2"
+    const val LEGACY_CHANNEL_ID_V2 = "zuno_media_playback_v2"
+    const val CHANNEL_ID = "zuno_media_playback_v3"
     const val NOTIF_ID = 4021
+    private const val PAUSE_IDLE_TIMEOUT_MS = 15L * 60L * 1000L
+    private const val HEADSET_HOOK_WINDOW_MS = 380L
+
     const val ACTION_UPDATE = "dev.zuno.player.ACTION_MEDIA_UPDATE"
     const val ACTION_CLEAR = "dev.zuno.player.ACTION_MEDIA_CLEAR"
     const val ACTION_PREV = "dev.zuno.player.ACTION_MEDIA_PREV"
@@ -713,6 +796,10 @@ class ZunoMediaService : Service() {{
     @Volatile var pendingRadioSubtitle: String = ""
     @Volatile var activeInstance: ZunoMediaService? = null
     val stateSeq = AtomicLong(0L)
+
+    private val hookHandler = Handler(Looper.getMainLooper())
+    private var hookClickCount = 0
+    private var hookRunnable: Runnable? = null
 
     fun configureBridge(port: Int, token: String) {{
       if (port > 0 && token.isNotBlank()) {{
@@ -761,7 +848,7 @@ class ZunoMediaService : Service() {{
         action = ACTION_UPDATE
       }}
       try {{
-        if (state.isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
           context.startForegroundService(intent)
         }} else {{
           context.startService(intent)
@@ -826,6 +913,11 @@ class ZunoMediaService : Service() {{
       currentState = null
       latestArtworkBitmap = null
       ZunoAppWidgetProvider.updateAll(context, null, null)
+      val inst = activeInstance
+      if (inst != null) {{
+        inst.scheduleStopAndRemoveNotification()
+        return
+      }}
       val intent = Intent(context, ZunoMediaService::class.java).apply {{
         action = ACTION_CLEAR
       }}
@@ -835,7 +927,63 @@ class ZunoMediaService : Service() {{
       }}
     }}
 
-    /** Called by Home/Lock Screen widget broadcasts even when WebView is frozen. */
+    /**
+     * Handles wired headset hook (1x toggle, 2x next, 3x previous) and Bluetooth AVRCP media keys.
+     * Treats MEDIA_STOP as Pause so headsets never kill or auto-close Zuno.
+     */
+    fun handleMediaKeyEvent(context: Context, keyEvent: KeyEvent): Boolean {{
+      val code = keyEvent.keyCode
+      val isMediaKey = when (code) {{
+        KeyEvent.KEYCODE_HEADSETHOOK,
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        KeyEvent.KEYCODE_MEDIA_PLAY,
+        KeyEvent.KEYCODE_MEDIA_PAUSE,
+        KeyEvent.KEYCODE_MEDIA_NEXT,
+        KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+        KeyEvent.KEYCODE_MEDIA_STOP -> true
+        else -> false
+      }}
+      if (!isMediaKey) return false
+      // Consume ACTION_UP / repeats so Android doesn't double-dispatch to the fallback callback
+      if (keyEvent.action != KeyEvent.ACTION_DOWN || keyEvent.repeatCount > 0) {{
+        return true
+      }}
+      val appCtx = context.applicationContext
+      when (code) {{
+        KeyEvent.KEYCODE_HEADSETHOOK -> {{
+          hookHandler.post {{
+            hookClickCount += 1
+            hookRunnable?.let {{ hookHandler.removeCallbacks(it) }}
+            if (hookClickCount >= 3) {{
+              hookClickCount = 0
+              hookRunnable = null
+              dispatchExternalControl(appCtx, "previous")
+            }} else {{
+              val r = Runnable {{
+                val clicks = hookClickCount
+                hookClickCount = 0
+                hookRunnable = null
+                when (clicks) {{
+                  1 -> dispatchExternalControl(appCtx, "toggle")
+                  2 -> dispatchExternalControl(appCtx, "next")
+                  else -> dispatchExternalControl(appCtx, "previous")
+                }}
+              }}
+              hookRunnable = r
+              hookHandler.postDelayed(r, HEADSET_HOOK_WINDOW_MS)
+            }}
+          }}
+        }}
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> dispatchExternalControl(appCtx, "toggle")
+        KeyEvent.KEYCODE_MEDIA_PLAY -> dispatchExternalControl(appCtx, "play")
+        KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> dispatchExternalControl(appCtx, "pause")
+        KeyEvent.KEYCODE_MEDIA_NEXT -> dispatchExternalControl(appCtx, "next")
+        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> dispatchExternalControl(appCtx, "previous")
+      }}
+      return true
+    }}
+
+    /** Called by Home/Lock Screen widgets, notification buttons, and headset media keys. */
     fun dispatchExternalControl(context: Context, op: String): Boolean {{
       val inst = activeInstance
       if (inst != null) {{
@@ -848,21 +996,23 @@ class ZunoMediaService : Service() {{
           action = when (op) {{
             "previous" -> ACTION_PREV
             "next" -> ACTION_NEXT
-            "stop" -> ACTION_STOP
+            "play" -> ACTION_PLAY
+            "pause" -> ACTION_PAUSE
+            "stop" -> ACTION_PAUSE
             else -> ACTION_TOGGLE
           }}
         }}
         return try {{
-          context.startService(intent)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            context.startForegroundService(intent)
+          }} else {{
+            context.startService(intent)
+          }}
           true
         }} catch (_: Exception) {{
           try {{
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
-              context.startForegroundService(intent)
-              true
-            }} else {{
-              false
-            }}
+            context.startService(intent)
+            true
           }} catch (_: Exception) {{
             false
           }}
@@ -872,7 +1022,7 @@ class ZunoMediaService : Service() {{
     }}
   }}
 
-  private var mediaSession: MediaSession? = null
+  private var mediaSession: MediaSessionCompat? = null
   private var wakeLock: PowerManager.WakeLock? = null
   private var wifiLock: WifiManager.WifiLock? = null
   private var audioManager: AudioManager? = null
@@ -893,6 +1043,16 @@ class ZunoMediaService : Service() {{
   private val mainHandler = Handler(Looper.getMainLooper())
   private val controlExecutor = Executors.newSingleThreadExecutor {{ r ->
     Thread(r, "zuno-media-ctl").apply {{ isDaemon = true }}
+  }}
+  private val pauseIdleRunnable = Runnable {{
+    val st = currentState
+    if (st != null && !st.isPlaying && isForegroundActive) {{
+      try {{
+        stopForeground(STOP_FOREGROUND_DETACH)
+        isForegroundActive = false
+      }} catch (_: Exception) {{
+      }}
+    }}
   }}
 
   private data class BridgeCallResult(val body: String?, val reachedServer: Boolean)
@@ -977,21 +1137,25 @@ class ZunoMediaService : Service() {{
     }} catch (_: Exception) {{
     }}
 
-    mediaSession = MediaSession(this, "ZunoMediaSession").apply {{
-      setPlaybackToLocal(
-        AudioAttributes.Builder()
-          .setUsage(AudioAttributes.USAGE_MEDIA)
-          .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-          .build(),
-      )
+    val mbrComponent = ComponentName(this, ZunoMediaButtonReceiver::class.java)
+    mediaSession = MediaSessionCompat(this, "ZunoMediaSession", mbrComponent, mediaButtonPendingIntent()).apply {{
+      setPlaybackToLocal(AudioManager.STREAM_MUSIC)
       setSessionActivity(openAppPendingIntent())
-      setMediaButtonReceiver(actionPendingIntent(ACTION_TOGGLE, 104))
+      setMediaButtonReceiver(mediaButtonPendingIntent())
       @Suppress("DEPRECATION")
       setFlags(
-        MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
-          MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
+        MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+          MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS,
       )
-      setCallback(object : MediaSession.Callback() {{
+      setCallback(object : MediaSessionCompat.Callback() {{
+        override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {{
+          val keyEvent = ZunoMediaButtonReceiver.extractKeyEvent(mediaButtonEvent)
+          if (keyEvent != null && handleMediaKeyEvent(applicationContext, keyEvent)) {{
+            return true
+          }}
+          return super.onMediaButtonEvent(mediaButtonEvent)
+        }}
+
         override fun onPlay() {{
           handleMediaControl("play", -1.0)
         }}
@@ -1009,7 +1173,9 @@ class ZunoMediaService : Service() {{
         }}
 
         override fun onStop() {{
-          handleMediaControl("stop", -1.0)
+          // Many Bluetooth/wired headsets send STOP on pause or long-press — pause cleanly instead
+          // of tearing down the service or closing playback!
+          handleMediaControl("pause", -1.0)
         }}
 
         override fun onSeekTo(pos: Long) {{
@@ -1022,37 +1188,52 @@ class ZunoMediaService : Service() {{
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  private fun ensureForegroundPlaceholderIfNeeded() {{
+    if (isForegroundActive) return
+    val state = currentState ?: NowPlayingState(
+      trackId = "",
+      title = "Zuno",
+      artist = "Offline Music Player",
+      album = "Zuno",
+      isPlaying = true,
+      isLive = false,
+      positionMs = 0L,
+      durationMs = 1000L,
+      artworkBase64 = "",
+      hasCover = false,
+    )
+    renderMediaNotification(state)
+  }}
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {{
-    when (intent?.action) {{
+    val action = intent?.action
+    if (action == ACTION_CLEAR) {{
+      stopAndRemoveNotification()
+      return START_NOT_STICKY
+    }}
+
+    // Always satisfy Android's 5-second startForegroundService() contract synchronously before
+    // running async control IPC — prevents ForegroundServiceDidNotStartInTimeException crashes!
+    ensureForegroundPlaceholderIfNeeded()
+
+    when (action) {{
+      Intent.ACTION_MEDIA_BUTTON -> {{
+        val keyEvent = ZunoMediaButtonReceiver.extractKeyEvent(intent)
+        if (keyEvent != null) {{
+          handleMediaKeyEvent(applicationContext, keyEvent)
+        }}
+      }}
       ACTION_PREV -> handleMediaControl("previous", -1.0)
       ACTION_PLAY -> handleMediaControl("play", -1.0)
       ACTION_PAUSE -> handleMediaControl("pause", -1.0)
       ACTION_TOGGLE -> handleMediaControl("toggle", -1.0)
       ACTION_NEXT -> handleMediaControl("next", -1.0)
-      ACTION_STOP -> {{
-        handleMediaControl("stop", -1.0)
-        stopAndRemoveNotification()
-      }}
-      ACTION_CLEAR -> stopAndRemoveNotification()
+      ACTION_STOP -> handleMediaControl("pause", -1.0)
       ACTION_RADIO_PLAY -> startNativeRadioPlayer(pendingRadioUrl, pendingRadioName, pendingRadioSubtitle)
       ACTION_RADIO_STOP -> stopNativeRadioPlayer()
       else -> {{
         val state = currentState
         if (state == null) {{
-          // Satisfy Android's startForegroundService 5s requirement immediately, then hydrate from Rust.
-          val placeholder = NowPlayingState(
-            trackId = "",
-            title = "Zuno",
-            artist = "Offline Music Player",
-            album = "Zuno",
-            isPlaying = true,
-            isLive = false,
-            positionMs = 0L,
-            durationMs = 1000L,
-            artworkBase64 = "",
-            hasCover = false,
-          )
-          renderMediaNotification(placeholder)
           refreshFromRustBridgeAsync()
         }} else {{
           renderMediaNotification(state)
@@ -1063,7 +1244,7 @@ class ZunoMediaService : Service() {{
   }}
 
   override fun onTaskRemoved(rootIntent: Intent?) {{
-    if (currentState?.isPlaying != true) {{
+    if (currentState == null) {{
       stopAndRemoveNotification()
     }}
     super.onTaskRemoved(rootIntent)
@@ -1071,6 +1252,7 @@ class ZunoMediaService : Service() {{
 
   override fun onDestroy() {{
     activeInstance = null
+    mainHandler.removeCallbacks(pauseIdleRunnable)
     syncLoopRunning.set(false)
     if (audioDeviceCallbackRegistered) {{
       try {{
@@ -1302,15 +1484,24 @@ class ZunoMediaService : Service() {{
     }}
   }}
 
+  fun scheduleStopAndRemoveNotification() {{
+    if (Looper.myLooper() == Looper.getMainLooper()) {{
+      stopAndRemoveNotification()
+    }} else {{
+      mainHandler.post {{ stopAndRemoveNotification() }}
+    }}
+  }}
+
   /**
    * Executes Play/Pause/Toggle/Next/Previous/Seek directly against the Rust audio engine over
-   * localhost `127.0.0.1` so lockscreen, notification, Bluetooth, and Home Screen Widget controls
-   * work instantaneously even when the screen is off and WebView JS is completely frozen.
+   * localhost `127.0.0.1` so lockscreen, notification, Bluetooth, wired headset, and Home Screen
+   * Widget controls work instantaneously even when the screen is off and WebView JS is frozen.
    */
   fun handleMediaControl(op: String, seekSecs: Double) {{
+    val normalizedOp = if (op == "stop") "pause" else op
     if (radioActive || currentState?.isLive == true) {{
-      when (op) {{
-        "pause", "stop" -> {{
+      when (normalizedOp) {{
+        "pause" -> {{
           stopNativeRadioPlayer()
           radioEventListener?.invoke("disconnected", "")
           currentState?.let {{
@@ -1339,14 +1530,14 @@ class ZunoMediaService : Service() {{
             startNativeRadioPlayer(pendingRadioUrl, pendingRadioName, pendingRadioSubtitle)
           }}
         }}
-        else -> actionListener?.invoke(op, seekSecs)
+        else -> actionListener?.invoke(normalizedOp, seekSecs)
       }}
       return
     }}
 
     val creds = ensureBridgeCredentials(applicationContext)
     if (creds == null) {{
-      actionListener?.invoke(op, seekSecs)
+      actionListener?.invoke(normalizedOp, seekSecs)
       return
     }}
 
@@ -1354,22 +1545,20 @@ class ZunoMediaService : Service() {{
     try {{
       controlExecutor.execute {{
         val (port, token) = creds
-        val endpoint = if (op == "seek" && seekSecs >= 0.0) {{
+        val endpoint = if (normalizedOp == "seek" && seekSecs >= 0.0) {{
           "/seek/" + (seekSecs * 1000.0).toLong()
         }} else {{
-          "/control/" + op
+          "/control/" + normalizedOp
         }}
         val res = callRustBridge("POST", port, token, endpoint)
         if (res.body != null) {{
           applyRustStatusJson(res.body, port, token, cmdSeq)
         }} else if (!res.reachedServer) {{
-          // Only fall back to WebView if the localhost bridge was unreachable; never double-fire
-          // a toggle after a read timeout where Rust already processed the request!
-          actionListener?.invoke(op, seekSecs)
+          actionListener?.invoke(normalizedOp, seekSecs)
         }}
       }}
     }} catch (_: Exception) {{
-      actionListener?.invoke(op, seekSecs)
+      actionListener?.invoke(normalizedOp, seekSecs)
     }}
   }}
 
@@ -1551,17 +1740,20 @@ class ZunoMediaService : Service() {{
         if (nm.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {{
           nm.deleteNotificationChannel(LEGACY_CHANNEL_ID)
         }}
+        if (nm.getNotificationChannel(LEGACY_CHANNEL_ID_V2) != null) {{
+          nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_V2)
+        }}
       }} catch (_: Exception) {{
       }}
       if (nm.getNotificationChannel(CHANNEL_ID) == null) {{
-        // IMPORTANCE_DEFAULT (with sound/vibration disabled) is required so Android 13-15
-        // and OEM lock screens (OneUI, HyperOS, ColorOS, Pixel) always show the media player card.
+        // IMPORTANCE_DEFAULT (silent, VISIBILITY_PUBLIC) ensures Android 13-15 & OEM lock screens
+        // (OneUI, HyperOS/MIUI, ColorOS, Nothing OS, Pixel) always display the lock screen player.
         val channel = NotificationChannel(
           CHANNEL_ID,
           "Now Playing",
           NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {{
-          description = "Lock screen & notification controls for currently playing music and FM radio"
+          description = "Lock screen and notification media controls for Zuno"
           setShowBadge(false)
           setSound(null, null)
           enableVibration(false)
@@ -1581,6 +1773,35 @@ class ZunoMediaService : Service() {{
       this,
       0,
       openIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }}
+
+  private fun mediaButtonPendingIntent(): PendingIntent {{
+    val intent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {{
+      component = ComponentName(this@ZunoMediaService, ZunoMediaButtonReceiver::class.java)
+    }}
+    val mutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
+      PendingIntent.FLAG_MUTABLE
+    }} else {{
+      0
+    }}
+    return PendingIntent.getBroadcast(
+      this,
+      104,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or mutFlag,
+    )
+  }}
+
+  private fun actionBroadcastPendingIntent(action: String, reqCode: Int): PendingIntent {{
+    val intent = Intent(action).apply {{
+      component = ComponentName(this@ZunoMediaService, ZunoMediaButtonReceiver::class.java)
+    }}
+    return PendingIntent.getBroadcast(
+      this,
+      reqCode,
+      intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
   }}
@@ -1614,23 +1835,6 @@ class ZunoMediaService : Service() {{
       }}
     }}
     return fallbackArtworkBitmap
-  }}
-
-  private fun actionPendingIntent(action: String, reqCode: Int): PendingIntent {{
-    val intent = Intent(this, ZunoMediaService::class.java).apply {{
-      this.action = action
-    }}
-    val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    return PendingIntent.getService(this, reqCode, intent, flags)
-  }}
-
-  @Suppress("DEPRECATION")
-  private fun createNotificationBuilder(): Notification.Builder {{
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
-      Notification.Builder(this, CHANNEL_ID)
-    }} else {{
-      Notification.Builder(this)
-    }}
   }}
 
   @Synchronized
@@ -1670,6 +1874,7 @@ class ZunoMediaService : Service() {{
       }}
     }}
 
+    mainHandler.removeCallbacks(pauseIdleRunnable)
     if (state.isPlaying) {{
       requestAudioFocus()
       acquirePlaybackLocks(needWifi = state.isLive)
@@ -1680,6 +1885,9 @@ class ZunoMediaService : Service() {{
     }} else {{
       releasePlaybackLocks()
       unregisterNoisyReceiver()
+      // Keep the foreground service alive for 15 minutes while paused so the lock screen player
+      // stays visible and headset Play / Next / Previous never fail or get killed by Android.
+      mainHandler.postDelayed(pauseIdleRunnable, PAUSE_IDLE_TIMEOUT_MS)
     }}
 
     val safeTitle = state.title.ifBlank {{ "Zuno" }}
@@ -1687,36 +1895,36 @@ class ZunoMediaService : Service() {{
     val safeAlbum = state.album.ifBlank {{ "Zuno" }}
     val safeDurationMs = if (state.isLive) 0L else state.durationMs.coerceAtLeast(1000L)
 
-    val metaBuilder = MediaMetadata.Builder()
-      .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, state.trackId.ifBlank {{ safeTitle }})
-      .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
-      .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, safeTitle)
-      .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
-      .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, safeArtist)
-      .putString(MediaMetadata.METADATA_KEY_ALBUM, safeAlbum)
-      .putLong(MediaMetadata.METADATA_KEY_DURATION, safeDurationMs)
+    val metaBuilder = MediaMetadataCompat.Builder()
+      .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, state.trackId.ifBlank {{ safeTitle }})
+      .putString(MediaMetadataCompat.METADATA_KEY_TITLE, safeTitle)
+      .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, safeTitle)
+      .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, safeArtist)
+      .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, safeArtist)
+      .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, safeAlbum)
+      .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, safeDurationMs)
     if (art != null) {{
-      metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
-      metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, art)
+      metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+      metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, art)
+      metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, art)
     }}
     session.setMetadata(metaBuilder.build())
 
     var supportedActions = (
-      PlaybackState.ACTION_PLAY or
-        PlaybackState.ACTION_PAUSE or
-        PlaybackState.ACTION_PLAY_PAUSE or
-        PlaybackState.ACTION_SKIP_TO_NEXT or
-        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-        PlaybackState.ACTION_STOP
+      PlaybackStateCompat.ACTION_PLAY or
+        PlaybackStateCompat.ACTION_PAUSE or
+        PlaybackStateCompat.ACTION_PLAY_PAUSE or
+        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+        PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
       )
     if (!state.isLive && safeDurationMs > 0L) {{
-      supportedActions = supportedActions or PlaybackState.ACTION_SEEK_TO
+      supportedActions = supportedActions or PlaybackStateCompat.ACTION_SEEK_TO
     }}
-    val pbState = PlaybackState.Builder()
+    val pbState = PlaybackStateCompat.Builder()
       .setActions(supportedActions)
       .setState(
-        if (state.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-        if (state.isLive) PlaybackState.PLAYBACK_POSITION_UNKNOWN else state.positionMs.coerceAtLeast(0L),
+        if (state.isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+        if (state.isLive) PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN else state.positionMs.coerceIn(0L, safeDurationMs),
         if (state.isPlaying) 1.0f else 0.0f,
         SystemClock.elapsedRealtime(),
       )
@@ -1726,52 +1934,44 @@ class ZunoMediaService : Service() {{
     session.setSessionActivity(contentPi)
     session.isActive = true
 
-    val prevAction = Notification.Action.Builder(
-      Icon.createWithResource(this, android.R.drawable.ic_media_previous),
-      "Previous",
-      actionPendingIntent(ACTION_PREV, 101),
-    ).build()
-    val toggleAction = Notification.Action.Builder(
-      Icon.createWithResource(
-        this,
-        if (state.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-      ),
-      if (state.isPlaying) "Pause" else "Play",
-      actionPendingIntent(if (state.isPlaying) ACTION_PAUSE else ACTION_PLAY, 102),
-    ).build()
-    val nextAction = Notification.Action.Builder(
-      Icon.createWithResource(this, android.R.drawable.ic_media_next),
-      "Next",
-      actionPendingIntent(ACTION_NEXT, 103),
-    ).build()
-
-    val style = Notification.MediaStyle()
+    val style = MediaNotificationCompat.MediaStyle()
       .setMediaSession(session.sessionToken)
       .setShowActionsInCompactView(0, 1, 2)
 
-    val builder = createNotificationBuilder()
+    val builder = NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_zuno)
       .setContentTitle(safeTitle)
       .setContentText(safeArtist)
       .setSubText(if (state.isLive) "FM Radio · Live" else if (state.album.isNotBlank()) state.album else null)
-      .setCategory(Notification.CATEGORY_TRANSPORT)
+      .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
       .setContentIntent(contentPi)
-      .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .setPriority(NotificationCompat.PRIORITY_DEFAULT)
       .setOnlyAlertOnce(true)
+      .setSilent(true)
+      .setColorized(true)
       .setOngoing(state.isPlaying)
       .setShowWhen(false)
-      .addAction(prevAction)
-      .addAction(toggleAction)
-      .addAction(nextAction)
+      .addAction(
+        android.R.drawable.ic_media_previous,
+        "Previous",
+        actionBroadcastPendingIntent(ACTION_PREV, 101),
+      )
+      .addAction(
+        if (state.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+        if (state.isPlaying) "Pause" else "Play",
+        actionBroadcastPendingIntent(if (state.isPlaying) ACTION_PAUSE else ACTION_PLAY, 102),
+      )
+      .addAction(
+        android.R.drawable.ic_media_next,
+        "Next",
+        actionBroadcastPendingIntent(ACTION_NEXT, 103),
+      )
       .setStyle(style)
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
-      builder.setColorized(true)
-    }} else {{
-      @Suppress("DEPRECATION")
-      builder.setSound(null)
+    if (!state.isPlaying) {{
+      builder.setDeleteIntent(actionBroadcastPendingIntent(ACTION_CLEAR, 105))
     }}
-
     if (art != null) {{
       builder.setLargeIcon(art)
     }}
@@ -1780,7 +1980,7 @@ class ZunoMediaService : Service() {{
     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     try {{
-      if (state.isPlaying) {{
+      if (!isForegroundActive || state.isPlaying) {{
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
           startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         }} else {{
@@ -1788,10 +1988,6 @@ class ZunoMediaService : Service() {{
         }}
         isForegroundActive = true
       }} else {{
-        if (isForegroundActive) {{
-          stopForeground(STOP_FOREGROUND_DETACH)
-          isForegroundActive = false
-        }}
         nm.notify(NOTIF_ID, notif)
       }}
     }} catch (_: Exception) {{
@@ -1810,6 +2006,7 @@ class ZunoMediaService : Service() {{
 
   @Synchronized
   private fun stopAndRemoveNotification() {{
+    mainHandler.removeCallbacks(pauseIdleRunnable)
     syncLoopRunning.set(false)
     stopNativeRadioPlayer()
     releasePlaybackLocks()
@@ -1854,6 +2051,7 @@ def patch_main_activity(root: pathlib.Path, authority_template: str) -> None:
     authority_kotlin = authority_template.replace("${applicationId}", "${packageName}")
 
     write_widget_provider(activity_path.parent, package_name)
+    write_media_button_receiver(activity_path.parent, package_name)
     write_media_service(activity_path.parent, package_name)
 
     patched = f"""package {package_name}
@@ -2470,7 +2668,7 @@ class MainActivity : TauriActivity() {{
   }}
 
   override fun onDestroy() {{
-    if (isFinishing && !isChangingConfigurations && ZunoMediaService.currentState?.isPlaying != true) {{
+    if (isFinishing && !isChangingConfigurations && ZunoMediaService.currentState == null) {{
       ZunoMediaService.actionListener = null
       ZunoMediaService.radioEventListener = null
       ZunoMediaService.clear(applicationContext)
@@ -2687,9 +2885,26 @@ def patch_gradle(path: pathlib.Path) -> None:
         return f"{m.group(1)}{max(val, 24)}"
 
     updated = re.sub(r"(minSdk\s*=\s*)(\d+)", bump_min_sdk, text)
+
+    # Add Jetpack Media (MediaSessionCompat + NotificationCompat.MediaStyle) for reliable
+    # Android 13-15 & OEM lock screen media player cards and headset button dispatch.
+    if "androidx.media:media" not in updated:
+        dep_re = re.compile(r"(dependencies\s*\{\s*\n)")
+        if dep_re.search(updated):
+            updated = dep_re.sub(
+                r'\1    implementation("androidx.media:media:1.7.0")\n',
+                updated,
+                count=1,
+            )
+        else:
+            updated = (
+                updated.rstrip()
+                + '\n\ndependencies {\n    implementation("androidx.media:media:1.7.0")\n}\n'
+            )
+
     if updated != text:
         path.write_text(updated, encoding="utf-8")
-        print(f"[patch-android] Updated minSdk in {path}")
+        print(f"[patch-android] Updated minSdk and androidx.media dependency in {path}")
     else:
         print(f"[patch-android] Verified {path}")
 

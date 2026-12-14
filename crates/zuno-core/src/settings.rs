@@ -161,7 +161,7 @@ pub fn appearance_options_catalog() -> Value {
             "trackIconStyle": ["ring", "filled", "minimal", "number"],
             "playingStyle": ["pulse", "equalizer", "pulse-bars", "minimal"],
             "playButtonStyle": ["classic", "waveform", "vinyl"],
-            "visualizerStyle": ["orb", "wave-bars", "fluid-wave", "radial-ring", "voice-ring", "mono-globe", "dither-orb", "aurora-pulse", "none"],
+            "visualizerStyle": ["dither-orb", "thinking-orb", "dot-ripple", "ascii-orb", "pixel-matrix", "ascii-wave", "wave-bars", "radial-ring", "none"],
             "visualizerColor": ["theme", "rgb", "neon", "spectrum", "mono"],
             "visualizerIntensity": ["subtle", "balanced", "dynamic"],
             "playerBarStyle": ["docked", "floating"],

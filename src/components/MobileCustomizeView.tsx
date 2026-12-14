@@ -259,14 +259,14 @@ export function MobileCustomizeView({
     elevated: 'Elevated',
   }
   const vizLabels: Record<VisualizerStyleId, string> = {
-    orb: 'Sound Orb',
-    'voice-ring': 'Voice Ring',
-    'mono-globe': 'Mono Globe',
     'dither-orb': 'Dither Orb',
+    'thinking-orb': 'Thinking Orb',
+    'dot-ripple': 'Ripple Dots',
+    'ascii-orb': 'ASCII Orb',
+    'pixel-matrix': 'Pixel Matrix',
+    'ascii-wave': 'ASCII Wave',
     'wave-bars': 'Wave Bars',
-    'fluid-wave': 'Waves',
     'radial-ring': 'Bass Ring',
-    'aurora-pulse': 'Halo',
     none: 'Off',
   }
   const playingLabels: Record<PlayingStyleId, string> = {
@@ -1192,14 +1192,14 @@ export function MobileCustomizeView({
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
-                      { id: 'wave-bars', label: 'Wave Bars' },
-                      { id: 'voice-ring', label: 'Voice Ring' },
-                      { id: 'mono-globe', label: 'Mono Globe' },
                       { id: 'dither-orb', label: 'Dither Orb' },
-                      { id: 'orb', label: 'Sound Orb' },
-                      { id: 'fluid-wave', label: 'Harmonic Waves' },
+                      { id: 'thinking-orb', label: 'Thinking Orb' },
+                      { id: 'dot-ripple', label: 'Ripple Dots' },
+                      { id: 'ascii-orb', label: 'ASCII Orb' },
+                      { id: 'pixel-matrix', label: 'Pixel Matrix' },
+                      { id: 'ascii-wave', label: 'ASCII Wave' },
+                      { id: 'wave-bars', label: 'Wave Bars' },
                       { id: 'radial-ring', label: 'Bass Ring' },
-                      { id: 'aurora-pulse', label: 'Ambient Halo' },
                       { id: 'none', label: 'Off' },
                     ] as { id: VisualizerStyleId; label: string }[]
                   ).map((opt) => {

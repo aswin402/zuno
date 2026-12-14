@@ -1934,14 +1934,14 @@ export function CustomizePage({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {(
                     [
-                      { id: 'orb', label: 'Sound Orb', desc: 'Morphing bass orb', recommended: true },
-                      { id: 'voice-ring', label: 'Voice Ring', desc: 'Glassy light ribbon' },
-                      { id: 'mono-globe', label: 'Mono Globe', desc: 'Loops opening to 3D globe' },
-                      { id: 'dither-orb', label: 'Dither Orb', desc: 'ASCII Bayer halftone orb' },
+                      { id: 'dither-orb', label: 'Dither Orb', desc: '1-bit Bayer pixel orb', recommended: true },
+                      { id: 'thinking-orb', label: 'Thinking Orb', desc: 'Swirling dot currents' },
+                      { id: 'dot-ripple', label: 'Ripple Dots', desc: 'Dot sphere wave creases' },
+                      { id: 'ascii-orb', label: 'ASCII Orb', desc: 'Monospace 3D glyph orb' },
+                      { id: 'pixel-matrix', label: 'Pixel Matrix', desc: 'LED square pixel grid' },
+                      { id: 'ascii-wave', label: 'ASCII Wave', desc: 'Terminal character wave' },
                       { id: 'wave-bars', label: 'Wave Bars', desc: 'Spectrum bars' },
-                      { id: 'fluid-wave', label: 'Harmonic Waves', desc: 'Flowing ribbons' },
                       { id: 'radial-ring', label: 'Bass Ring', desc: 'Radial frequency ring' },
-                      { id: 'aurora-pulse', label: 'Ambient Halo', desc: 'Soft stage glow' },
                       { id: 'none', label: 'Off', desc: 'Text only' },
                     ] as {
                       id: VisualizerStyleId
@@ -1965,10 +1965,99 @@ export function CustomizePage({
                       >
                         {/* Minimalist Schematic Icon Preview */}
                         <div className="flex h-16 w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-background/80">
-                          {opt.id === 'orb' && (
-                            <div className="relative flex h-11 w-11 items-center justify-center">
-                              <span className="absolute inset-0 rounded-full border border-primary/35" />
-                              <span className="h-7 w-7 rounded-full bg-gradient-to-br from-foreground via-primary to-primary/30 shadow-md" />
+                          {opt.id === 'dither-orb' && (
+                            <svg viewBox="0 0 36 36" className="h-11 w-11" aria-hidden="true">
+                              {[
+                                [14, 4], [18, 4], [22, 4],
+                                [10, 8], [14, 8], [18, 8], [22, 8], [26, 8],
+                                [6, 12], [10, 12], [14, 12], [18, 12], [22, 12], [26, 12],
+                                [6, 16], [10, 16], [14, 16], [18, 16], [24, 16], [28, 16],
+                                [8, 20], [12, 20], [16, 20], [22, 20], [28, 20],
+                                [10, 24], [16, 24], [22, 24], [26, 24],
+                                [14, 28], [20, 28], [28, 28],
+                                [18, 32], [24, 32],
+                              ].map(([x, y], i) => (
+                                <rect
+                                  key={i}
+                                  x={x}
+                                  y={y}
+                                  width="3"
+                                  height="3"
+                                  fill="var(--primary)"
+                                  fillOpacity={i < 16 ? 0.95 : i < 26 ? 0.72 : 0.45}
+                                />
+                              ))}
+                            </svg>
+                          )}
+                          {opt.id === 'thinking-orb' && (
+                            <svg viewBox="0 0 44 44" className="h-11 w-11" aria-hidden="true">
+                              {[
+                                [22, 8, 1.8], [14, 11, 1.4], [30, 12, 1.5], [10, 19, 1.6],
+                                [18, 17, 2.0], [26, 18, 1.9], [34, 20, 1.4], [13, 27, 1.7],
+                                [21, 25, 2.1], [29, 26, 1.8], [17, 33, 1.4], [25, 34, 1.6],
+                                [22, 21, 1.5], [32, 28, 1.1], [11, 14, 1.1],
+                              ].map(([cx, cy, r], i) => (
+                                <circle
+                                  key={i}
+                                  cx={cx}
+                                  cy={cy}
+                                  r={r}
+                                  fill="var(--primary)"
+                                  fillOpacity={0.35 + (i % 4) * 0.2}
+                                />
+                              ))}
+                            </svg>
+                          )}
+                          {opt.id === 'dot-ripple' && (
+                            <svg viewBox="0 0 44 44" className="h-11 w-11" aria-hidden="true">
+                              {[6, 11.5, 17].map((ringR, ri) =>
+                                Array.from({ length: 6 + ri * 4 }, (_, i) => {
+                                  const a = (i / (6 + ri * 4)) * Math.PI * 2
+                                  return (
+                                    <circle
+                                      key={`${ri}-${i}`}
+                                      cx={22 + Math.cos(a) * ringR}
+                                      cy={22 + Math.sin(a) * ringR}
+                                      r={ri === 1 ? 1.85 : 1.2}
+                                      fill="var(--primary)"
+                                      fillOpacity={ri === 1 ? 0.95 : 0.48}
+                                    />
+                                  )
+                                }),
+                              )}
+                            </svg>
+                          )}
+                          {opt.id === 'ascii-orb' && (
+                            <div className="font-mono text-[8px] leading-[7.5px] tracking-[1px] text-primary/90 select-none text-center">
+                              <div>.:+*+:.</div>
+                              <div>:+*%@*+:</div>
+                              <div>+*@%%@*+</div>
+                              <div>:+*#*+:</div>
+                              <div>.:+=+:.</div>
+                            </div>
+                          )}
+                          {opt.id === 'pixel-matrix' && (
+                            <div className="grid grid-cols-7 gap-1">
+                              {[2, 4, 5, 6, 5, 4, 2].map((lvl, ci) => (
+                                <div key={ci} className="flex flex-col-reverse gap-1">
+                                  {Array.from({ length: 6 }, (_, ri) => (
+                                    <span
+                                      key={ri}
+                                      className={cn(
+                                        'h-1.5 w-1.5',
+                                        ri < lvl ? 'bg-primary/90' : 'bg-foreground/10',
+                                      )}
+                                    />
+                                  ))}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {opt.id === 'ascii-wave' && (
+                            <div className="font-mono text-[8.5px] leading-[8px] tracking-[1px] text-primary/85 select-none">
+                              <div>..:=+*#*=:.</div>
+                              <div>:+*%@#@%*+:</div>
+                              <div>.:=*#*+=:..</div>
                             </div>
                           )}
                           {opt.id === 'wave-bars' && (
@@ -1982,94 +2071,10 @@ export function CustomizePage({
                               ))}
                             </div>
                           )}
-                          {opt.id === 'fluid-wave' && (
-                            <svg viewBox="0 0 120 40" className="h-10 w-28" aria-hidden="true">
-                              <path
-                                d="M4 20 Q 22 4, 42 20 T 80 20 T 116 20"
-                                fill="none"
-                                stroke="var(--primary)"
-                                strokeWidth="2.2"
-                                strokeLinecap="round"
-                              />
-                              <path
-                                d="M4 20 Q 28 34, 52 20 T 94 20 T 116 20"
-                                fill="none"
-                                stroke="var(--foreground)"
-                                strokeOpacity="0.45"
-                                strokeWidth="1.5"
-                                strokeLinecap="round"
-                              />
-                            </svg>
-                          )}
                           {opt.id === 'radial-ring' && (
                             <div className="relative flex h-11 w-11 items-center justify-center">
                               <span className="h-10 w-10 rounded-full border-2 border-dashed border-primary/75" />
                               <span className="absolute h-5 w-5 rounded-full border border-primary bg-primary/20" />
-                            </div>
-                          )}
-                          {opt.id === 'voice-ring' && (
-                            <div className="relative flex h-12 w-12 items-center justify-center">
-                              <span
-                                className="h-10 w-10 rounded-full p-[3px] shadow-sm"
-                                style={{
-                                  background:
-                                    'conic-gradient(#22d3ee, #818cf8, #f43f5e, #f59e0b, #34d399, #22d3ee)',
-                                }}
-                              >
-                                <span className="block h-full w-full rounded-full bg-background" />
-                              </span>
-                            </div>
-                          )}
-                          {opt.id === 'mono-globe' && (
-                            <svg viewBox="0 0 48 48" className="h-11 w-11" aria-hidden="true">
-                              <ellipse
-                                cx="24"
-                                cy="24"
-                                rx="17"
-                                ry="9"
-                                transform="rotate(-28 24 24)"
-                                fill="none"
-                                stroke="var(--foreground)"
-                                strokeWidth="1.8"
-                                strokeOpacity="0.85"
-                              />
-                              <ellipse
-                                cx="24"
-                                cy="24"
-                                rx="17"
-                                ry="9"
-                                transform="rotate(28 24 24)"
-                                fill="none"
-                                stroke="var(--primary)"
-                                strokeWidth="1.8"
-                                strokeOpacity="0.85"
-                              />
-                              <circle
-                                cx="24"
-                                cy="24"
-                                r="16"
-                                fill="none"
-                                stroke="var(--foreground)"
-                                strokeWidth="0.9"
-                                strokeOpacity="0.28"
-                              />
-                            </svg>
-                          )}
-                          {opt.id === 'dither-orb' && (
-                            <div className="font-mono text-[8px] leading-[7.5px] tracking-[1px] text-primary/90 select-none text-center">
-                              <div>.:+*+:.</div>
-                              <div>:+*%@*+:</div>
-                              <div>+*@%%@*+</div>
-                              <div>:+*#*+:</div>
-                              <div>.:+=+:.</div>
-                            </div>
-                          )}
-                          {opt.id === 'aurora-pulse' && (
-                            <div className="relative flex h-full w-full items-center justify-center">
-                              <span className="h-12 w-24 rounded-full bg-primary/20 blur-md" />
-                              <span className="absolute font-mono text-[10px] font-medium text-foreground/80">
-                                Track
-                              </span>
                             </div>
                           )}
                           {opt.id === 'none' && (

@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Zuno Lean Build & Cargo Storage Optimizer
-# Prevents Cargo's `target/` directory from snowballing across builds and version bumps.
+# Zuno Lean Build & Forge/Cargo Storage Optimizer
+# Uses Forge (https://github.com/0xtlt/forge) when available, falling back to cargo.
+# Prevents build artifacts in `target/` from snowballing across builds and version bumps.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
+
+if command -v forge >/dev/null 2>&1; then
+  RUST_TOOL="forge"
+elif [ -x "${FORGE_HOME:-$HOME/.forge}/bin/forge" ]; then
+  RUST_TOOL="${FORGE_HOME:-$HOME/.forge}/bin/forge"
+else
+  RUST_TOOL="cargo"
+fi
 
 TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 CARGO_CACHE_DIR="${CARGO_HOME:-$HOME/.cargo}"
@@ -35,6 +44,11 @@ print_size() {
   echo ""
   echo "==> Global Cargo Cache ($CARGO_CACHE_DIR)"
   du -sh "$CARGO_CACHE_DIR/registry" "$CARGO_CACHE_DIR/git" 2>/dev/null || true
+  if [ "$RUST_TOOL" != "cargo" ]; then
+    echo ""
+    echo "==> Forge Store"
+    "$RUST_TOOL" store status 2>/dev/null || true
+  fi
   echo ""
   echo "==> Disk Free Space"
   df -Ph "$ROOT_DIR" | awk 'NR==1 || NR==2'
@@ -106,8 +120,8 @@ build_frontend() {
 build_release() {
   build_frontend
   stamp_before_build
-  echo "==> Building native Zuno & zuno-mcp (release, lto=thin, CARGO_INCREMENTAL=0)..."
-  cargo build --release "${OFFLINE_FLAG[@]}" -p zuno -p zuno-mcp
+  echo "==> Building native Zuno & zuno-mcp via $RUST_TOOL (release, lto=thin, CARGO_INCREMENTAL=0)..."
+  "$RUST_TOOL" build --release "${OFFLINE_FLAG[@]}" -p zuno -p zuno-mcp
   sweep_after_stamp
 
   rm -rf "$TARGET_DIR/release/incremental"
@@ -119,8 +133,8 @@ build_release() {
 build_fast() {
   build_frontend
   stamp_before_build
-  echo "==> Building fast local binaries (profile: release-fast, no LTO bloat)..."
-  cargo build --profile release-fast "${OFFLINE_FLAG[@]}" -p zuno -p zuno-mcp
+  echo "==> Building fast local binaries via $RUST_TOOL (profile: release-fast, no LTO bloat)..."
+  "$RUST_TOOL" build --profile release-fast "${OFFLINE_FLAG[@]}" -p zuno -p zuno-mcp
   sweep_after_stamp
 
   rm -rf "$TARGET_DIR/release-fast/incremental"
@@ -132,8 +146,8 @@ run_tests() {
   echo "==> Typechecking frontend (tsc --noEmit)..."
   npx tsc --noEmit
   stamp_before_build
-  echo "==> Running full workspace Rust test suite (including src-tauri)..."
-  cargo test "${OFFLINE_FLAG[@]}" --workspace
+  echo "==> Running full workspace Rust test suite via $RUST_TOOL (including src-tauri)..."
+  "$RUST_TOOL" test "${OFFLINE_FLAG[@]}" --workspace
   sweep_after_stamp
   rm -rf "$TARGET_DIR/debug/incremental"
 }

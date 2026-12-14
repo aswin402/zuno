@@ -23,3 +23,7 @@
 
 ## Agent-Specific Notes
 <!-- Add custom instructions for AI agents below this line -->
+- **Rust Build Tooling**: Prefer **`forge`** (`https://github.com/0xtlt/forge`, installed at `~/.forge/bin/forge`) over raw `cargo` for Rust builds, checks, and tests:
+  - `forge test --workspace --locked`
+  - `forge build --release -p zuno -p zuno-mcp`
+  - `./scripts/zuno-build.sh build|test|install` (automatically uses `forge` with `cargo` fallback)

@@ -242,6 +242,7 @@ struct FmActiveState {
     child: Option<Child>,
     active_freq_mhz: Option<f64>,
     active_backend: Option<FmBackend>,
+    active_v4l2_device: Option<String>,
 }
 
 impl Default for FmTunerManager {
@@ -821,9 +822,20 @@ impl FmTunerManager {
                 let _ = child.kill();
                 let _ = child.wait();
             }
+            let v4l2_dev = st.active_v4l2_device.take();
             let was_active = st.active_freq_mhz.take().is_some();
             st.active_backend = None;
             drop(st);
+            if let Some(dev) = v4l2_dev {
+                let mut mute_cmd = Command::new("v4l2-ctl");
+                mute_cmd
+                    .args(["--device", &dev, "--set-ctrl", "mute=1"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                configure_hidden_command(&mut mute_cmd);
+                let _ = mute_cmd.status();
+            }
             if was_active {
                 if let Some(svc) = service {
                     svc.stop_pcm_stream();
@@ -847,32 +859,40 @@ impl FmTunerManager {
             devices.push(format!("V4L2 FM Tuner ({dev})"));
         }
 
-        let (backend, message) = match (rtl_fm_installed, usb_sdr_detected, v4l2_devices.first()) {
-            (true, true, _) => (
-                FmBackend::RtlFm,
-                format!(
-                    "RTL-SDR USB receiver ready for live offline FM radio ({FM_MIN_MHZ:.1}–{FM_MAX_MHZ:.1} MHz)."
+        let (backend, message) = if cfg!(target_os = "android") {
+            (
+                FmBackend::None,
+                "Wired headset FM is locked to OEM system apps on Android. Use Online FM to stream live stations."
+                    .to_string(),
+            )
+        } else {
+            match (rtl_fm_installed, usb_sdr_detected, v4l2_devices.first()) {
+                (true, true, _) => (
+                    FmBackend::RtlFm,
+                    format!(
+                        "RTL-SDR USB receiver ready ({FM_MIN_MHZ:.1}–{FM_MAX_MHZ:.1} MHz)."
+                    ),
                 ),
-            ),
-            (_, _, Some(dev)) => (
-                FmBackend::V4l2,
-                format!("Hardware FM tuner ready on {dev}."),
-            ),
-            (false, true, None) => (
-                FmBackend::None,
-                "RTL-SDR USB dongle detected — install `rtl-sdr` (`rtl_fm`) to play live offline FM audio."
-                    .to_string(),
-            ),
-            (true, false, None) if !cfg!(target_os = "linux") => (
-                FmBackend::RtlFm,
-                "`rtl_fm` installed — connect an RTL-SDR USB receiver to tune offline FM."
-                    .to_string(),
-            ),
-            _ => (
-                FmBackend::None,
-                "No FM receiver hardware detected. Connect an RTL-SDR USB dongle (`rtl-sdr`) or USB FM tuner (`/dev/radio0`) for live off-air reception — you can still dial & mark local FM frequencies below."
-                    .to_string(),
-            ),
+                (_, _, Some(dev)) => (
+                    FmBackend::V4l2,
+                    format!("V4L2 FM tuner ready on {dev}."),
+                ),
+                (false, true, None) => (
+                    FmBackend::None,
+                    "RTL-SDR USB dongle detected — install `rtl-sdr` (`rtl_fm`) to play offline FM."
+                        .to_string(),
+                ),
+                (true, false, None) if !cfg!(target_os = "linux") => (
+                    FmBackend::RtlFm,
+                    "`rtl_fm` installed — plug in an RTL-SDR USB receiver to tune offline FM."
+                        .to_string(),
+                ),
+                _ => (
+                    FmBackend::None,
+                    "No FM receiver hardware found. Laptop headset jacks lack an FM chip — plug in an RTL-SDR USB dongle (`rtl-sdr`) or USB FM tuner (`/dev/radio0`), or switch to Online FM."
+                        .to_string(),
+                ),
+            }
         };
 
         FmHardwareStatus {
@@ -925,12 +945,38 @@ impl FmTunerManager {
                 ])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null());
+                .stderr(Stdio::piped());
                 configure_hidden_command(&mut cmd);
 
                 let mut child = cmd
                     .spawn()
                     .map_err(|e| format!("failed to launch rtl_fm: {e}"))?;
+
+                // Verify rtl_fm opened the USB receiver instead of immediately exiting with an error.
+                std::thread::sleep(std::time::Duration::from_millis(180));
+                if let Ok(Some(exit_status)) = child.try_wait() {
+                    let mut err_buf = String::new();
+                    if let Some(mut stderr) = child.stderr.take() {
+                        let _ = stderr.read_to_string(&mut err_buf);
+                    }
+                    let msg = err_buf.trim();
+                    return Err(if msg.is_empty() {
+                        format!(
+                            "RTL-SDR tuner exited immediately ({exit_status}) — check USB connection & permissions"
+                        )
+                    } else {
+                        format!("RTL-SDR error: {msg}")
+                    });
+                }
+
+                // Drain stderr in background so the pipe never fills and stalls rtl_fm.
+                if let Some(mut stderr) = child.stderr.take() {
+                    std::thread::spawn(move || {
+                        let mut sink = [0u8; 512];
+                        while matches!(stderr.read(&mut sink), Ok(n) if n > 0) {}
+                    });
+                }
+
                 let stdout = child
                     .stdout
                     .take()
@@ -956,19 +1002,19 @@ impl FmTunerManager {
                     .first()
                     .cloned()
                     .unwrap_or_else(|| "/dev/radio0".to_string());
-                let out = Command::new("v4l2-ctl")
-                    .args([
-                        "--device",
-                        &dev,
-                        "--set-freq",
-                        &format!("{freq_mhz:.1}"),
-                    ])
-                    .output()
-                    .map_err(|e| {
-                        format!(
-                            "failed to run v4l2-ctl for {dev}: {e} (install `v4l-utils` to control V4L2 tuners)"
-                        )
-                    })?;
+                let mut cmd = Command::new("v4l2-ctl");
+                cmd.args([
+                    "--device",
+                    &dev,
+                    "--set-freq",
+                    &format!("{freq_mhz:.1}"),
+                ]);
+                configure_hidden_command(&mut cmd);
+                let out = cmd.output().map_err(|e| {
+                    format!(
+                        "failed to run v4l2-ctl for {dev}: {e} (install `v4l-utils` to control V4L2 tuners)"
+                    )
+                })?;
                 if !out.status.success() {
                     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
                     return Err(if stderr.is_empty() {
@@ -977,9 +1023,21 @@ impl FmTunerManager {
                         stderr
                     });
                 }
+
+                // Best-effort unmute (many USB V4L2 FM dongles boot muted until mute=0).
+                let mut unmute = Command::new("v4l2-ctl");
+                unmute
+                    .args(["--device", &dev, "--set-ctrl", "mute=0"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                configure_hidden_command(&mut unmute);
+                let _ = unmute.status();
+
                 if let Ok(mut st) = self.inner.lock() {
                     st.active_freq_mhz = Some(rounded_freq);
                     st.active_backend = Some(FmBackend::V4l2);
+                    st.active_v4l2_device = Some(dev);
                 }
                 status.active_freq_mhz = Some(rounded_freq);
                 Ok(status)

@@ -46,14 +46,14 @@ import {
 import { isTauriRuntime, type Playlist, type RepeatMode, type Track } from '@/lib/zunoApi'
 
 const VISUALIZER_LABELS: Record<VisualizerStyleId, string> = {
-  orb: 'Sound Orb',
-  'wave-bars': 'Wave Bars',
-  'fluid-wave': 'Waves',
-  'radial-ring': 'Bass Ring',
-  'voice-ring': 'Voice Ring',
-  'mono-globe': 'Mono Globe',
   'dither-orb': 'Dither Orb',
-  'aurora-pulse': 'Halo',
+  'thinking-orb': 'Thinking Orb',
+  'dot-ripple': 'Ripple Dots',
+  'ascii-orb': 'ASCII Orb',
+  'pixel-matrix': 'Pixel Matrix',
+  'ascii-wave': 'ASCII Wave',
+  'wave-bars': 'Wave Bars',
+  'radial-ring': 'Bass Ring',
   none: 'Off',
 }
 
@@ -401,20 +401,6 @@ export function NowPlayingPanel({
             : 'bg-card border-b border-border/80 shadow-[0_20px_48px_rgba(0,0,0,0.6)]',
         )}
       >
-        {/* Full-Stage Ambient Bass Halo Visualizer (when Aurora Halo style is active) */}
-        {appearance.visualizerStyle === 'aurora-pulse' && (
-          <NowPlayingVisualizer
-            styleVariant="aurora-pulse"
-            colorMode={appearance.visualizerColor}
-            intensity={appearance.visualizerIntensity}
-            mode={appearance.mode}
-            isPlaying={isPlaying}
-            audioEl={audioEl}
-            demo={radioDemoVisualizer}
-            className="absolute inset-0 z-0 h-full w-full"
-          />
-        )}
-
         {/* Top Bar: Back ←  |  Now playing / FM Radio  |  Heart + clean ··· Menu */}
         <header className="relative z-20 mx-auto flex h-11 w-full max-w-5xl shrink-0 items-center justify-between px-5 lg:h-14 lg:px-10">
           <button
@@ -652,22 +638,21 @@ export function NowPlayingPanel({
             swipeX === 0 && 'transition-transform duration-300 ease-out',
           )}
         >
-          {/* Floating borderless Audio-Reactive Sound Orb / Wave Bars / Harmonic Waves / Bass Ring */}
-          {appearance.visualizerStyle !== 'none' &&
-            appearance.visualizerStyle !== 'aurora-pulse' && (
-              <div className="relative mb-2.5 flex min-h-0 w-full max-w-[min(92vw,1160px)] flex-1 items-center justify-center md:mb-3">
-                <NowPlayingVisualizer
-                  styleVariant={appearance.visualizerStyle}
-                  colorMode={appearance.visualizerColor}
-                  intensity={appearance.visualizerIntensity}
-                  mode={appearance.mode}
-                  isPlaying={isPlaying}
-                  audioEl={audioEl}
-                  demo={radioDemoVisualizer}
-                  className="absolute inset-0 m-auto h-full max-h-[600px] w-full"
-                />
-              </div>
-            )}
+          {/* Floating borderless Audio-Reactive Pixel / ASCII / Dot Visualizer */}
+          {appearance.visualizerStyle !== 'none' && (
+            <div className="relative mb-2.5 flex min-h-0 w-full max-w-[min(92vw,1160px)] flex-1 items-center justify-center md:mb-3">
+              <NowPlayingVisualizer
+                styleVariant={appearance.visualizerStyle}
+                colorMode={appearance.visualizerColor}
+                intensity={appearance.visualizerIntensity}
+                mode={appearance.mode}
+                isPlaying={isPlaying}
+                audioEl={audioEl}
+                demo={radioDemoVisualizer}
+                className="absolute inset-0 m-auto h-full max-h-[600px] w-full"
+              />
+            </div>
+          )}
 
           {/* Centered Track Title & Artist (anchored low below the big responsive visualizer on Mobile & Desktop) */}
           <div className="w-full max-w-[min(90vw,740px)] shrink-0 text-center">

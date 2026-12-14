@@ -26,9 +26,17 @@ if [ ! -f "dist/index.html" ]; then
   npm run build
 fi
 
+if command -v forge >/dev/null 2>&1; then
+  RUST_TOOL="forge"
+elif [ -x "${FORGE_HOME:-$HOME/.forge}/bin/forge" ]; then
+  RUST_TOOL="${FORGE_HOME:-$HOME/.forge}/bin/forge"
+else
+  RUST_TOOL="cargo"
+fi
+
 if [ ! -f "$TARGET_DIR/release/zuno" ] || [ ! -f "$TARGET_DIR/release/zuno-mcp" ]; then
-  echo "==> Building native Tauri v2 desktop & CLI/MCP binaries..."
-  cargo build --release -p zuno -p zuno-mcp
+  echo "==> Building native Tauri v2 desktop & CLI/MCP binaries via $RUST_TOOL..."
+  "$RUST_TOOL" build --release -p zuno -p zuno-mcp
 fi
 
 echo "==> Installing native Zuno into $BIN_DIR and $DATA_DIR..."
