@@ -225,7 +225,10 @@ where
         let ramp_alpha = (1.0 - (-1.0 / (EQ_RAMP_TAU_SECS * sample_rate)).exp()).clamp(0.0002, 0.05);
         let analyzer = spectrum
             .as_ref()
-            .map(|_| Box::new(SpectrumAnalyzer::new(sample_rate)));
+            .map(|spec| {
+                let source_id = spec.claim_source_id();
+                Box::new(SpectrumAnalyzer::with_source_id(sample_rate, source_id))
+            });
         let mut src = Self {
             inner,
             shared,

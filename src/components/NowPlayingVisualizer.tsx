@@ -331,7 +331,9 @@ export function NowPlayingVisualizer({
     let rafId = 0
     let pollTimer: number | undefined
     let disposed = false
-    let pollInFlight = false
+    let pollInFlightSince = 0
+    let pollSeq = 0
+    let lastNativeSampleMs = 0
     let dpr = Math.min(window.devicePixelRatio || 1, 2)
     let width = 320
     let height = 160
@@ -340,6 +342,7 @@ export function NowPlayingVisualizer({
     const gain = INTENSITY_GAIN[intensity]
     const isNative = !demo && isTauriRuntime()
     const isMultiColor = colorMode === 'rgb' || colorMode === 'neon' || colorMode === 'spectrum'
+    const TAU = Math.PI * 2
 
     const targetBands = new Float32Array(BANDS)
     const smoothBands = new Float32Array(BANDS)
@@ -353,22 +356,29 @@ export function NowPlayingVisualizer({
     let sMid = 0
     let sTreble = 0
     let sEnergy = 0
+    // Rolling loudness baseline & transient beat onset detector so orbs punch with every kick/drop
+    let bassAvg = 0
+    let midAvg = 0
+    let beatPulse = 0
     let activity = isPlayingRef.current ? 1 : 0
-    let prevBass = 0
+    // Bounded exact-period phase accumulators (never grow unbounded or drift over long playback!)
+    let orbitPhase = 0.6
+    let wavePhase = 0.6
     let rippleWavePhase = 0
-    let phase = 0.6
+    let colorPhase = 0
+    let sparkAccum = 0
     let lastTs = performance.now()
     let hasNativeSignal = false
 
-    const sampleColorAt = (u: number, t: number): Rgb => {
+    const sampleColorAt = (u: number, cPhase: number): Rgb => {
       const wrapped = ((u % 1) + 1) % 1
       if (colorMode === 'rgb') {
         const l = mode === 'light' ? 0.45 : 0.62
-        return hslToRgb(wrapped * 360 + t * 44, 0.94, l)
+        return hslToRgb((wrapped + cPhase) * 360, 0.94, l)
       }
       if (colorMode === 'neon') {
         const stops = mode === 'light' ? NEON_STOPS_LIGHT : NEON_STOPS_DARK
-        return sampleStops(stops, wrapped + t * 0.08)
+        return sampleStops(stops, wrapped + cPhase)
       }
       if (colorMode === 'spectrum') {
         if (wrapped < 0.5) {
@@ -384,9 +394,9 @@ export function NowPlayingVisualizer({
         : mixRgb(palette.mid, palette.treble, (wrapped - 0.5) * 2)
     }
 
-    const updateDynamicPalette = (t: number) => {
+    const updateDynamicPalette = (cPhase: number) => {
       if (colorMode === 'rgb') {
-        const baseHue = t * 44
+        const baseHue = cPhase * 360
         const l = mode === 'light' ? 0.45 : 0.62
         palette.bass = hslToRgb(baseHue, 0.94, l)
         palette.mid = hslToRgb(baseHue + 120, 0.94, l)
@@ -394,44 +404,53 @@ export function NowPlayingVisualizer({
         palette.primary = hslToRgb(baseHue + 60, 0.95, l)
       } else if (colorMode === 'neon') {
         const stops = mode === 'light' ? NEON_STOPS_LIGHT : NEON_STOPS_DARK
-        const shift = t * 0.08
-        palette.bass = sampleStops(stops, 0.5 + shift)
-        palette.mid = sampleStops(stops, 0.25 + shift)
-        palette.treble = sampleStops(stops, 0.0 + shift)
-        palette.primary = sampleStops(stops, 0.75 + shift)
+        palette.bass = sampleStops(stops, 0.5 + cPhase)
+        palette.mid = sampleStops(stops, 0.25 + cPhase)
+        palette.treble = sampleStops(stops, 0.0 + cPhase)
+        palette.primary = sampleStops(stops, 0.75 + cPhase)
       }
     }
 
     const applyNativeLevels = (lvl: AudioLevels | null) => {
       if (!lvl) return
+      lastNativeSampleMs = performance.now()
       const len = Math.min(BANDS, lvl.bands.length)
       for (let i = 0; i < len; i++) {
-        targetBands[i] = lvl.bands[i] ?? 0
+        const v = lvl.bands[i]
+        targetBands[i] = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0
       }
-      targetBass = lvl.bass
-      targetMid = lvl.mid
-      targetTreble = lvl.treble
-      targetEnergy = lvl.energy
-      if (lvl.energy > 0.005 || lvl.bass > 0.005) {
+      targetBass = Number.isFinite(lvl.bass) ? Math.max(0, Math.min(1, lvl.bass)) : 0
+      targetMid = Number.isFinite(lvl.mid) ? Math.max(0, Math.min(1, lvl.mid)) : 0
+      targetTreble = Number.isFinite(lvl.treble) ? Math.max(0, Math.min(1, lvl.treble)) : 0
+      targetEnergy = Number.isFinite(lvl.energy) ? Math.max(0, Math.min(1, lvl.energy)) : 0
+      if (targetEnergy > 0.005 || targetBass > 0.005) {
         hasNativeSignal = true
       }
     }
 
     const startPollingIfNeeded = () => {
-      if (!isNative || pollTimer !== undefined || !isPlayingRef.current) return
-      // On Android WebView, 100ms polling (smoothly interpolated to 60fps by lerpAR) prevents
-      // saturating the JNI bridge during Play/Pause/Seek taps while keeping visuals fluid.
-      const intervalMs = isDesktopTauriRuntime() ? 33 : 100
+      if (!isNative || pollTimer !== undefined || !isPlayingRef.current || document.hidden) return
+      // On Android WebView, 75ms polling (smoothly interpolated to 60fps by lerpAR) keeps beat
+      // response snappy without saturating the JNI bridge during touch controls.
+      const intervalMs = isDesktopTauriRuntime() ? 33 : 75
       const poll = () => {
-        if (disposed || document.hidden || pollInFlight || !isPlayingRef.current) return
-        pollInFlight = true
+        if (disposed || document.hidden || !isPlayingRef.current) return
+        const now = performance.now()
+        // Auto-recover if a WebView IPC invoke ever stalls or drops (>900ms) so polling NEVER freezes
+        if (pollInFlightSince > 0 && now - pollInFlightSince < 900) return
+        pollInFlightSince = now
+        const mySeq = ++pollSeq
         zunoApi
           .audioLevels()
           .then((lvl) => {
-            if (!disposed && isPlayingRef.current) applyNativeLevels(lvl)
+            if (!disposed && isPlayingRef.current && mySeq === pollSeq) {
+              applyNativeLevels(lvl)
+            }
           })
           .finally(() => {
-            pollInFlight = false
+            if (mySeq === pollSeq) {
+              pollInFlightSince = 0
+            }
           })
       }
       poll()
@@ -439,6 +458,7 @@ export function NowPlayingVisualizer({
     }
 
     const stopPolling = () => {
+      pollInFlightSince = 0
       if (pollTimer !== undefined) {
         window.clearInterval(pollTimer)
         pollTimer = undefined
@@ -449,49 +469,53 @@ export function NowPlayingVisualizer({
      * 1. Dither Orb (inspired by @chatcn-pro/dither-orb):
      * Crisp 1-bit ordered Bayer 4x4 square-pixel sphere with dense top-left lit cluster,
      * diagonal 50% checkerboard transition, and dispersing single pixels peeling off
-     * the shadow edge in rhythm with bass and harmonic energy.
+     * the shadow edge in rhythm with bass and beat onsets.
      */
-    const drawDitherOrb = (t: number) => {
+    const drawDitherOrb = (cPhase: number) => {
       const cx = width * 0.5
       const cy = height * 0.5
       const minDim = Math.min(width, height)
       const cell = Math.max(3, Math.min(6, Math.round(minDim / 52)))
       const pix = Math.max(2, cell - (cell >= 5 ? 1 : 0))
-      const sphereR = Math.min(minDim * 0.41, minDim * (0.345 + sBass * 0.055 * gain))
+      const reactivePulse = Math.min(1, sBass * 0.72 + beatPulse * 0.65)
+      const sphereR = Math.min(
+        minDim * 0.43,
+        minDim * (0.295 + reactivePulse * 0.105 * gain),
+      )
       const presence = 0.72 + activity * 0.28
 
-      // Orbiting upper-left key light (keeps classic diagonal top-left -> bottom-right dither)
-      const lxRaw = -0.58 + Math.cos(t * 0.62) * 0.24
-      const lyRaw = -0.52 + Math.sin(t * 0.48) * 0.22
+      // Orbiting upper-left key light using exact-wrapped orbitPhase (zero long-session drift)
+      const lxRaw = -0.56 + Math.cos(orbitPhase) * 0.24
+      const lyRaw = -0.5 + Math.sin(orbitPhase) * 0.22
       const lzRaw = 0.72
       const lLen = Math.hypot(lxRaw, lyRaw, lzRaw)
       const lx = lxRaw / lLen
       const ly = lyRaw / lLen
       const lz = lzRaw / lLen
 
-      const halfGrid = Math.ceil((sphereR * 1.28) / cell)
-      const wobblePhase = t * (0.95 + sEnergy * 0.85)
+      const halfGrid = Math.ceil((sphereR * 1.32) / cell)
       const snapCx = Math.round(cx)
       const snapCy = Math.round(cy)
       const monoColor = colorMode === 'mono' ? palette.fg : palette.primary
+      const sparkFrame = Math.floor(sparkAccum) % 4096
 
       for (let gy = -halfGrid; gy <= halfGrid; gy++) {
         const nyBase = (gy * cell) / sphereR
         const ny2 = nyBase * nyBase
-        if (ny2 > 1.62) continue
+        if (ny2 > 1.72) continue
 
         for (let gx = -halfGrid; gx <= halfGrid; gx++) {
           const nxBase = (gx * cell) / sphereR
           const r2 = nxBase * nxBase + ny2
           const ang = Math.atan2(nyBase, nxBase)
-          const bIdx = Math.floor((((ang + Math.PI) / (Math.PI * 2)) % 1) * BANDS) % BANDS
+          const bIdx = Math.floor((((ang + Math.PI) / TAU) % 1) * BANDS) % BANDS
           const band = smoothBands[bIdx] * gain
 
-          // Organic slightly-deformed orb silhouette reacting to frequency bands
+          // Audio-locked silhouette lobes (calm & round when quiet, lively harmonic flex on beats)
           const edgeR =
             1 +
-            Math.sin(ang * 2 + wobblePhase * 0.8) * (0.045 + activity * 0.03) +
-            Math.cos(ang * 3 - wobblePhase * 1.1) * (0.025 + band * 0.095 * activity)
+            Math.sin(ang * 2 + wavePhase) * (0.025 + (sEnergy * 0.055 + beatPulse * 0.05) * activity) +
+            Math.cos(ang * 3 - wavePhase * 2) * (0.015 + band * 0.14 * activity)
           const edgeR2 = edgeR * edgeR
 
           const bx = ((gx % 4) + 4) % 4
@@ -507,24 +531,23 @@ export function NowPlayingVisualizer({
             const nx = nxBase / edgeR
             const ny = nyBase / edgeR
 
-            // Crisp diagonal diffuse + gentle audio ripple across the sphere
+            // Crisp diagonal diffuse + audio-reactive surface wave across the sphere
             const ndotl = Math.max(0, nx * lx + ny * ly + nz * lz)
             const wave =
-              Math.sin(nx * 5.2 + ny * 3.8 + wobblePhase * 1.6) *
-              (0.055 + activity * (0.08 + band * 0.14))
+              Math.sin(nx * 5.0 + ny * 3.8 + wavePhase * 2) *
+              (0.03 + activity * (band * 0.18 + beatPulse * 0.12))
             const lum = Math.max(
               0,
-              Math.min(1, 0.08 + Math.pow(ndotl, 0.85) * 0.88 + wave + sBass * 0.08 * gain),
+              Math.min(1, 0.08 + Math.pow(ndotl, 0.85) * 0.84 + wave + reactivePulse * 0.14 * gain),
             )
 
-            // Pure 1-bit Bayer ordered threshold!
             if (lum > bayer) {
               if (isMultiColor) {
                 const u = (nx * 0.32 + ny * 0.28 + 0.5 + 1) % 1
                 const col =
                   lum > 0.84
-                    ? mixRgb(sampleColorAt(u, t), palette.fg, 0.35)
-                    : sampleColorAt(u, t)
+                    ? mixRgb(sampleColorAt(u, cPhase), palette.fg, 0.35)
+                    : sampleColorAt(u, cPhase)
                 ctx.fillStyle = rgba(col, presence)
               } else {
                 ctx.fillStyle = rgba(monoColor, presence)
@@ -532,20 +555,24 @@ export function NowPlayingVisualizer({
               ctx.fillRect(px, py, pix, pix)
             }
           } else {
-            // Iconic dispersing single square pixels peeling off the dark bottom-right shadow rim!
+            // Iconic dispersing single square pixels peeling off the shadow rim in sync with beats
             const dist = Math.sqrt(r2) / edgeR
-            if (dist > 1.26) continue
-            // Bias dispersion toward the shadow side (opposite the key light)
+            const maxDisp = 1.18 + reactivePulse * 0.18 * gain
+            if (dist > maxDisp) continue
             const shadowSide = -(nxBase * lx + nyBase * ly)
             if (shadowSide < -0.1) continue
-            const falloff = Math.max(0, 1 - (dist - 1) / (0.22 + sBass * 0.08 * gain))
-            const spark = hash2d(gx + Math.floor(t * 2.5), gy)
+            const falloff = Math.max(0, 1 - (dist - 1) / Math.max(0.12, maxDisp - 1))
+            const spark = hash2d(gx + sparkFrame, gy)
             const driftMask =
-              Math.sin(gx * 0.7 - t * 2.2) * Math.cos(gy * 0.7 - t * 1.8) * 0.5 + 0.5
-            const prob = falloff * falloff * (0.28 + shadowSide * 0.45) * (0.55 + sEnergy * 0.65)
+              Math.sin(gx * 0.7 - wavePhase) * Math.cos(gy * 0.7 - wavePhase) * 0.5 + 0.5
+            const prob =
+              falloff *
+              falloff *
+              (0.22 + shadowSide * 0.45) *
+              (0.32 + sEnergy * 0.6 + beatPulse * 0.7)
             if (spark * 0.65 + driftMask * 0.35 < prob && bayer < 0.65) {
               const col = isMultiColor
-                ? sampleColorAt((nxBase * 0.3 + nyBase * 0.3 + 1) % 1, t)
+                ? sampleColorAt((nxBase * 0.3 + nyBase * 0.3 + 1) % 1, cPhase)
                 : monoColor
               ctx.fillStyle = rgba(col, presence * (0.55 + falloff * 0.45))
               ctx.fillRect(px, py, pix, pix)
@@ -557,18 +584,19 @@ export function NowPlayingVisualizer({
 
     /**
      * 2. Thinking Orb (ASCII edition — inspired by 21st.dev/r/adrielzimbril/thinking-orb):
-     * 260 crisp monospace ASCII particles weaving along 3D cognitive orbital currents,
-     * depth-shaded from delicate `.` `:` in back to bold `#` `%` `@` in front as music plays.
+     * 260 crisp monospace ASCII particles weaving along 3 coherent 3D cognitive orbital
+     * currents (never decohering over time), breathing and surging directly on live beats.
      */
-    const drawThinkingOrb = (t: number) => {
+    const drawThinkingOrb = (cPhase: number) => {
       const cx = width * 0.5
       const cy = height * 0.5
       const minDim = Math.min(width, height)
-      const baseR = Math.min(minDim * 0.41, minDim * (0.315 + sBass * 0.06 * gain))
+      const reactivePulse = Math.min(1, sBass * 0.72 + beatPulse * 0.65)
+      const baseR = Math.min(minDim * 0.42, minDim * (0.285 + reactivePulse * 0.1 * gain))
       const presence = 0.68 + activity * 0.32
 
-      const yaw = t * (0.52 + sEnergy * 0.45)
-      const pitch = Math.sin(t * 0.42) * 0.48
+      const yaw = orbitPhase
+      const pitch = Math.sin(orbitPhase) * 0.44
       const cosY = Math.cos(yaw)
       const sinY = Math.sin(yaw)
       const cosP = Math.cos(pitch)
@@ -586,15 +614,16 @@ export function NowPlayingVisualizer({
           const p = THINKING_PARTICLES[i]
           const bandVal = smoothBands[p.band] * gain
 
-          const streamDir = p.stream === 0 ? 1 : p.stream === 1 ? -1.15 : 0.72
-          const theta = p.theta0 + t * p.speed * streamDir * (0.45 + activity * 0.75)
+          // Coherent exact-harmonic stream velocity so the 3 currents stay crisp forever
+          const streamOrbit = p.stream === 0 ? orbitPhase : p.stream === 1 ? -orbitPhase : orbitPhase * 2
+          const theta = p.theta0 + streamOrbit + Math.sin(wavePhase + p.phi0 * 2) * (0.08 + bandVal * 0.25)
           const phi =
             p.phi0 +
-            Math.sin(t * 1.35 * p.speed + p.theta0) * (0.12 + bandVal * 0.24 * activity)
+            Math.sin(wavePhase + p.theta0) * (0.06 + (bandVal * 0.22 + beatPulse * 0.14) * activity)
           const radial =
             1 +
-            Math.sin(theta * 2 + t * 1.9 + p.stream * 2.1) * (0.06 + sMid * 0.12 * gain) +
-            bandVal * 0.22 * activity
+            Math.sin(p.theta0 * 2 + wavePhase * 2 + p.stream * 2.1) * (0.04 + sMid * 0.14 * gain) +
+            (bandVal * 0.28 + beatPulse * 0.16) * activity
 
           const sinPhi = Math.sin(phi)
           const x0 = sinPhi * Math.cos(theta) * radial
@@ -613,7 +642,10 @@ export function NowPlayingVisualizer({
           const sy = cy + y2 * baseR * persp
           const depth = Math.max(0, Math.min(1, (z2 + 1.15) / 2.3))
 
-          const lum = Math.max(0, Math.min(1, depth * 0.72 + bandVal * 0.34 * p.sizeMul))
+          const lum = Math.max(
+            0,
+            Math.min(1, depth * 0.62 + (bandVal * 0.36 + beatPulse * 0.24) * p.sizeMul),
+          )
           const charIdx = Math.max(1, Math.min(rampMax, Math.round(1 + lum * (rampMax - 1))))
           const alpha = (0.2 + depth * 0.78) * presence
 
@@ -621,7 +653,7 @@ export function NowPlayingVisualizer({
           if (colorMode === 'mono') {
             col = palette.fg
           } else if (isMultiColor) {
-            col = sampleColorAt(p.stream * 0.31 + depth * 0.22 + (p.band / BANDS) * 0.25, t)
+            col = sampleColorAt(p.stream * 0.31 + depth * 0.22 + (p.band / BANDS) * 0.25, cPhase)
             if (depth > 0.78) col = mixRgb(col, palette.fg, 0.35)
           } else {
             col = depth > 0.72 ? mixRgb(palette.primary, palette.fg, 0.42) : palette.primary
@@ -638,23 +670,24 @@ export function NowPlayingVisualizer({
      * Tactile 3D monospace ASCII sphere where concentric fabric ripples and traveling wave
      * creases sweep across the orb, blooming from `.` `:` troughs into `*` `#` `%` `@` crests.
      */
-    const drawDotRipple = (t: number) => {
+    const drawDotRipple = (cPhase: number) => {
       const cx = width * 0.5
       const cy = height * 0.5
       const minDim = Math.min(width, height)
-      const baseR = Math.min(minDim * 0.41, minDim * (0.335 + sBass * 0.048 * gain))
+      const reactivePulse = Math.min(1, sBass * 0.7 + beatPulse * 0.65)
+      const baseR = Math.min(minDim * 0.42, minDim * (0.305 + reactivePulse * 0.085 * gain))
       const presence = 0.7 + activity * 0.3
 
-      const rotY = t * 0.34
-      const rotX = 0.26 + Math.sin(t * 0.28) * 0.14
+      const rotY = orbitPhase
+      const rotX = 0.26 + Math.sin(orbitPhase) * 0.14
       const cosY = Math.cos(rotY)
       const sinY = Math.sin(rotY)
       const cosX = Math.cos(rotX)
       const sinX = Math.sin(rotX)
 
       // Pole from which concentric ripples radiate across the ASCII sphere
-      const poleX = Math.cos(t * 0.55) * 0.55
-      const poleY = Math.sin(t * 0.42) * 0.55
+      const poleX = Math.cos(orbitPhase) * 0.55
+      const poleY = Math.sin(orbitPhase) * 0.55
       const poleZ = Math.sqrt(Math.max(0.1, 1 - poleX * poleX - poleY * poleY))
 
       const fontSize = Math.max(8, Math.min(13, Math.round(minDim / 25)))
@@ -672,10 +705,10 @@ export function NowPlayingVisualizer({
           const arcDist = Math.acos(dotPole)
 
           const primaryWave = Math.sin(arcDist * 7.5 - rippleWavePhase)
-          const secondaryWave = Math.cos(arcDist * 13.0 - rippleWavePhase * 1.45 + d.lon * 2.0)
+          const secondaryWave = Math.cos(arcDist * 13.0 - rippleWavePhase * 2 + d.lon * 2.0)
           const crease =
             (primaryWave * 0.68 + secondaryWave * 0.32) *
-            (0.065 + activity * (0.095 + sBass * 0.13 * gain + bandVal * 0.08))
+            (0.04 + activity * (sBass * 0.16 * gain + beatPulse * 0.14 * gain + bandVal * 0.1))
 
           const rScale = 1 + crease
           const x0 = d.x * rScale
@@ -694,8 +727,8 @@ export function NowPlayingVisualizer({
           const sy = cy + y2 * baseR * persp
           const depth = Math.max(0, Math.min(1, (z2 + 1.15) / 2.3))
 
-          const crestBoost = Math.max(0, primaryWave) * (0.38 + sEnergy * 0.62)
-          const lum = Math.max(0, Math.min(1, depth * 0.56 + crestBoost * 0.58))
+          const crestBoost = Math.max(0, primaryWave) * (0.24 + sEnergy * 0.55 + beatPulse * 0.55)
+          const lum = Math.max(0, Math.min(1, depth * 0.52 + crestBoost * 0.62))
           const charIdx = Math.max(1, Math.min(rampMax, Math.round(1 + lum * (rampMax - 1))))
           const alpha = (0.18 + depth * 0.62 + crestBoost * 0.24) * presence
 
@@ -703,7 +736,7 @@ export function NowPlayingVisualizer({
           if (colorMode === 'mono') {
             col = palette.fg
           } else if (isMultiColor) {
-            col = sampleColorAt(arcDist / Math.PI + crestBoost * 0.18, t)
+            col = sampleColorAt(arcDist / Math.PI + crestBoost * 0.18, cPhase)
             if (crestBoost > 0.55 && depth > 0.5) {
               col = mixRgb(col, palette.fg, 0.38)
             }
@@ -722,11 +755,12 @@ export function NowPlayingVisualizer({
      * Pure monospace terminal ASCII illuminated 3D sphere shaded with a 4x4 ordered Bayer
      * dithering matrix and classic ASCII luminance ramp (` .:-=+*#%@`).
      */
-    const drawAsciiOrb = (t: number) => {
+    const drawAsciiOrb = (cPhase: number) => {
       const cx = width * 0.5
       const cy = height * 0.5
       const minDim = Math.min(width, height)
-      const sphereR = Math.min(minDim * 0.43, minDim * (0.32 + sBass * 0.056 * gain))
+      const reactivePulse = Math.min(1, sBass * 0.72 + beatPulse * 0.65)
+      const sphereR = Math.min(minDim * 0.43, minDim * (0.295 + reactivePulse * 0.095 * gain))
       const presence = 0.62 + activity * 0.38
 
       const cell = Math.max(7.5, Math.min(13, Math.round(minDim / 26)))
@@ -735,24 +769,24 @@ export function NowPlayingVisualizer({
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
 
-      const lxRaw = Math.cos(t * 0.72) * 0.62 - 0.24
-      const lyRaw = Math.sin(t * 0.54) * 0.38 - 0.42
+      const lxRaw = Math.cos(orbitPhase) * 0.62 - 0.24
+      const lyRaw = Math.sin(orbitPhase) * 0.38 - 0.42
       const lzRaw = 0.78
       const lLen = Math.hypot(lxRaw, lyRaw, lzRaw)
       const lx = lxRaw / lLen
       const ly = lyRaw / lLen
       const lz = lzRaw / lLen
 
-      const halfCols = Math.ceil((sphereR * 1.12) / cell)
-      const halfRows = Math.ceil((sphereR * 1.12) / cell)
+      const halfCols = Math.ceil((sphereR * 1.15) / cell)
+      const halfRows = Math.ceil((sphereR * 1.15) / cell)
       const rampMax = ASCII_RAMP.length - 1
-      const spin = t * (0.85 + sEnergy * 0.9)
+      const spin = orbitPhase
 
       for (let gy = -halfRows; gy <= halfRows; gy++) {
         const py = cy + gy * cell
         const nyBase = (gy * cell) / sphereR
         const ny2 = nyBase * nyBase
-        if (ny2 > 1.12) continue
+        if (ny2 > 1.2) continue
 
         for (let gx = -halfCols; gx <= halfCols; gx++) {
           const px = cx + gx * cell
@@ -760,9 +794,10 @@ export function NowPlayingVisualizer({
           const r2 = nxBase * nxBase + ny2
 
           const ang = Math.atan2(nyBase, nxBase)
-          const bIdx = Math.floor((((ang + Math.PI) / (Math.PI * 2)) % 1) * BANDS) % BANDS
+          const bIdx = Math.floor((((ang + Math.PI) / TAU) % 1) * BANDS) % BANDS
           const band = smoothBands[bIdx] * gain
-          const edgeLimit = 1 + activity * (band * 0.14 + Math.sin(ang * 4 + spin) * 0.035)
+          const edgeLimit =
+            1 + activity * (band * 0.16 + beatPulse * 0.06 + Math.sin(ang * 4 + wavePhase) * 0.03)
           if (r2 > edgeLimit * edgeLimit) continue
 
           const normR2 = Math.min(0.999, r2 / (edgeLimit * edgeLimit))
@@ -773,14 +808,15 @@ export function NowPlayingVisualizer({
           const lon = Math.atan2(nx, nz) + spin
           const lat = Math.asin(Math.max(-1, Math.min(1, ny)))
           const surfaceWave =
-            (Math.sin(lon * 4 + lat * 3 + t * 2.2) * 0.5 +
-              Math.cos(lat * 6 - t * 1.9) * 0.5) *
-            (0.08 + activity * (0.14 + band * 0.22))
+            (Math.sin(lon * 4 + lat * 3 + wavePhase * 2) * 0.5 +
+              Math.cos(lat * 6 - wavePhase * 2) * 0.5) *
+            (0.05 + activity * (band * 0.26 + beatPulse * 0.16))
 
           const ndotl = Math.max(0, nx * lx + ny * ly + nz * lz)
-          const spec = Math.pow(Math.max(0, nz * 0.65 + ndotl * 0.55), 5) * (0.4 + sTreble * 0.5)
-          const fresnel = Math.pow(1 - nz, 2.2) * (0.35 + sBass * 0.45 * gain)
-          const rawLum = Math.max(0, Math.min(1, 0.14 + ndotl * 0.72 + spec + fresnel + surfaceWave))
+          const spec =
+            Math.pow(Math.max(0, nz * 0.65 + ndotl * 0.55), 5) * (0.32 + sTreble * 0.6 + beatPulse * 0.35)
+          const fresnel = Math.pow(1 - nz, 2.2) * (0.28 + reactivePulse * 0.55 * gain)
+          const rawLum = Math.max(0, Math.min(1, 0.12 + ndotl * 0.72 + spec + fresnel + surfaceWave))
 
           const bx = ((gx % 4) + 4) % 4
           const by = ((gy % 4) + 4) % 4
@@ -794,8 +830,8 @@ export function NowPlayingVisualizer({
           if (colorMode === 'mono') {
             col = palette.fg
           } else if (isMultiColor) {
-            const colorU = (lon / (Math.PI * 2) + ny * 0.25 + 1) % 1
-            col = sampleColorAt(colorU, t)
+            const colorU = (lon / TAU + ny * 0.25 + 1) % 1
+            col = sampleColorAt(colorU, cPhase)
             if (spec > 0.22) {
               col = mixRgb(col, palette.fg, Math.min(0.75, spec * 0.9))
             }
@@ -908,9 +944,9 @@ export function NowPlayingVisualizer({
         const bIdx = Math.min(BANDS - 1, Math.floor(u * BANDS))
         const band = smoothBands[bIdx] * gain
         const env = Math.sin(u * Math.PI)
-        const amp = (0.14 + (0.28 + band * 0.54 + sBass * 0.16) * activity) * env
-        const waveY1 = 0.5 + Math.sin(u * Math.PI * 3.2 - t * 2.4) * amp
-        const waveY2 = 0.5 + Math.cos(u * Math.PI * 5.0 + t * 1.85) * amp * 0.65
+        const amp = (0.14 + (0.24 + band * 0.54 + sBass * 0.16 + beatPulse * 0.12) * activity) * env
+        const waveY1 = 0.5 + Math.sin(u * Math.PI * 3.2 - wavePhase * 2) * amp
+        const waveY2 = 0.5 + Math.cos(u * Math.PI * 5.0 + wavePhase) * amp * 0.65
         const px = startX + gx * cell
 
         for (let gy = 0; gy < rows; gy++) {
@@ -1062,7 +1098,7 @@ export function NowPlayingVisualizer({
       const rayWidth = Math.max(1.7, Math.min(4.2, minDim * 0.0115))
       const fullWheelColor = colorMode === 'rgb' || colorMode === 'neon'
       for (let i = 0; i < rays; i++) {
-        const angle = (i / rays) * Math.PI * 2 - Math.PI / 2 + t * 0.16
+        const angle = (i / rays) * TAU - Math.PI / 2 + orbitPhase
         const mirrorIdx = i < rays / 2 ? i : rays - 1 - i
         const bIdx = Math.min(BANDS - 1, Math.floor((mirrorIdx / (rays / 2)) * BANDS))
         const v = Math.min(1, smoothBands[bIdx] * gain)
@@ -1087,7 +1123,7 @@ export function NowPlayingVisualizer({
       }
 
       const orbitR = Math.min(maxRadius - 3, innerR + gapFromRing + maxBarLen * 0.68 + 4)
-      const orbitA = t * (1.1 + sTreble * 1.5)
+      const orbitA = wavePhase
       ctx.fillStyle = rgba(palette.fg, 0.78 * presence)
       ctx.beginPath()
       ctx.arc(
@@ -1102,24 +1138,24 @@ export function NowPlayingVisualizer({
 
     const sceneRenderers: Record<
       Exclude<VisualizerStyleId, 'none'>,
-      (t: number, dt: number) => void
+      (cPhase: number, dt: number) => void
     > = {
-      'dither-orb': (t) => drawDitherOrb(t),
-      'thinking-orb': (t) => drawThinkingOrb(t),
-      'dot-ripple': (t) => drawDotRipple(t),
-      'ascii-orb': (t) => drawAsciiOrb(t),
-      'pixel-matrix': (t, dt) => drawPixelMatrix(t, dt),
-      'ascii-wave': (t) => drawAsciiWave(t),
-      'wave-bars': (t, dt) => drawWaveBars(t, dt),
-      'radial-ring': (t) => drawRadialRing(t),
+      'dither-orb': (cPhase) => drawDitherOrb(cPhase),
+      'thinking-orb': (cPhase) => drawThinkingOrb(cPhase),
+      'dot-ripple': (cPhase) => drawDotRipple(cPhase),
+      'ascii-orb': (cPhase) => drawAsciiOrb(cPhase),
+      'pixel-matrix': (cPhase, dt) => drawPixelMatrix(cPhase, dt),
+      'ascii-wave': (cPhase) => drawAsciiWave(cPhase),
+      'wave-bars': (cPhase, dt) => drawWaveBars(cPhase, dt),
+      'radial-ring': (cPhase) => drawRadialRing(cPhase),
     }
 
-    const drawScene = (t: number, dt = 1 / 60) => {
-      updateDynamicPalette(t)
+    const drawScene = (dt = 1 / 60) => {
+      updateDynamicPalette(colorPhase)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
       const render = sceneRenderers[styleVariant] ?? sceneRenderers['dither-orb']
-      render(t, dt)
+      render(colorPhase, dt)
     }
 
     const resize = () => {
@@ -1135,7 +1171,7 @@ export function NowPlayingVisualizer({
         canvas.width = nextW
         canvas.height = nextH
       }
-      drawScene(phase)
+      drawScene()
     }
 
     const renderFrame = (now: number) => {
@@ -1145,9 +1181,7 @@ export function NowPlayingVisualizer({
       lastTs = now
 
       if (document.hidden) {
-        if (isPlayingRef.current) {
-          rafId = requestAnimationFrame(renderFrame)
-        }
+        stopPolling()
         return
       }
 
@@ -1155,8 +1189,14 @@ export function NowPlayingVisualizer({
 
       if (playing) {
         startPollingIfNeeded()
-        phase += dt * (0.9 + sEnergy * 0.85)
-        rippleWavePhase += dt * (3.6 + sBass * 4.8 * gain)
+        // Advance bounded phases proportional to real song energy & beats (never drifts over hours)
+        orbitPhase = (orbitPhase + dt * (0.24 + sEnergy * 0.95 + beatPulse * 0.85)) % TAU
+        wavePhase = (wavePhase + dt * (0.6 + sEnergy * 2.1 + beatPulse * 2.4)) % TAU
+        rippleWavePhase =
+          (rippleWavePhase + dt * (1.2 + sBass * 4.4 * gain + beatPulse * 5.8)) % TAU
+        colorPhase = (colorPhase + dt * (0.065 + sEnergy * 0.085)) % 1
+        sparkAccum = (sparkAccum + dt * (0.6 + sEnergy * 3.2 + beatPulse * 5.0)) % 4096
+
         if (demo) {
           const g = synthGroove(now / 1000, targetBands)
           targetBass = g.bass
@@ -1187,9 +1227,19 @@ export function NowPlayingVisualizer({
             targetTreble = g.treble * 0.72
             targetEnergy = g.energy * 0.72
           }
+        } else if (lastNativeSampleMs > 0 && now - lastNativeSampleMs > 450) {
+          // Decay stale targets cleanly if an audio frame temporarily stalls instead of freezing
+          const staleDecay = Math.exp(-dt * 4.5)
+          targetBass *= staleDecay
+          targetMid *= staleDecay
+          targetTreble *= staleDecay
+          targetEnergy *= staleDecay
+          for (let i = 0; i < BANDS; i++) {
+            targetBands[i] *= staleDecay
+          }
         } else if (!hasNativeSignal) {
-          targetEnergy = 0.08
-          targetBass = 0.08
+          targetEnergy = 0.06
+          targetBass = 0.06
         }
       } else {
         stopPolling()
@@ -1210,8 +1260,8 @@ export function NowPlayingVisualizer({
         kickBoostRef.current *= Math.pow(0.06, dt)
       }
 
-      const atk = 1 - Math.exp(-dt * 24)
-      const rel = 1 - Math.exp(-dt * 6.5)
+      const atk = 1 - Math.exp(-dt * 28)
+      const rel = 1 - Math.exp(-dt * 7.5)
       const lerpAR = (cur: number, tgt: number) => cur + (tgt - cur) * (tgt > cur ? atk : rel)
 
       const targetActivity = playing || kickBoostRef.current > 0.02 ? 1 : 0
@@ -1224,12 +1274,18 @@ export function NowPlayingVisualizer({
         smoothBands[i] = lerpAR(smoothBands[i], targetBands[i])
       }
 
-      if ((sBass - prevBass > 0.065 && sBass > 0.32) || kickBoostRef.current > 0.75) {
-        rippleWavePhase += 0.45
-      }
-      prevBass = sBass
+      // Dynamic beat-onset envelope: isolates real song kicks/snares above rolling loudness
+      const avgAlpha = 1 - Math.exp(-dt * 1.6)
+      bassAvg += (sBass - bassAvg) * avgAlpha
+      midAvg += (sMid - midAvg) * avgAlpha
+      const onset = Math.min(
+        1,
+        Math.max(0, (sBass - bassAvg) * 3.4 + (sMid - midAvg) * 1.4 + (kickBoostRef.current > 0.4 ? 0.85 : 0)),
+      )
+      const pulseDecay = 1 - Math.exp(-dt * 9.5)
+      beatPulse = onset > beatPulse ? onset : beatPulse * (1 - pulseDecay)
 
-      drawScene(phase, dt)
+      drawScene(dt)
 
       // Smoothly settle into the calm visible idle frame when paused, then sleep at 0% CPU
       const settledIdle =
@@ -1237,6 +1293,7 @@ export function NowPlayingVisualizer({
         activity < 0.004 &&
         sEnergy < 0.004 &&
         sBass < 0.004 &&
+        beatPulse < 0.004 &&
         kickBoostRef.current < 0.01
       if (settledIdle) {
         activity = 0
@@ -1244,8 +1301,11 @@ export function NowPlayingVisualizer({
         sMid = 0
         sTreble = 0
         sEnergy = 0
+        bassAvg = 0
+        midAvg = 0
+        beatPulse = 0
         smoothBands.fill(0)
-        drawScene(phase)
+        drawScene()
         return
       }
 
@@ -1255,8 +1315,9 @@ export function NowPlayingVisualizer({
     const scheduleWake = () => {
       if (disposed) return
       lastTs = performance.now()
-      if (isPlayingRef.current) startPollingIfNeeded()
-      if (!rafId) {
+      pollInFlightSince = 0
+      if (isPlayingRef.current && !document.hidden) startPollingIfNeeded()
+      if (!rafId && !document.hidden) {
         rafId = requestAnimationFrame(renderFrame)
       }
     }
@@ -1268,17 +1329,22 @@ export function NowPlayingVisualizer({
 
     scheduleWake()
 
-    const onVis = () => {
-      if (!document.hidden) {
-        drawScene(phase)
-        if (isPlayingRef.current) scheduleWake()
+    const onWakeEvent = () => {
+      if (document.hidden) {
+        stopPolling()
+        return
       }
+      pollInFlightSince = 0
+      drawScene()
+      if (isPlayingRef.current) scheduleWake()
     }
-    document.addEventListener('visibilitychange', onVis)
+    document.addEventListener('visibilitychange', onWakeEvent)
+    window.addEventListener('focus', onWakeEvent)
+    window.addEventListener('zuno:android-resumed', onWakeEvent)
 
     const mo = new MutationObserver(() => {
       palette = readPalette(colorMode, mode)
-      drawScene(phase)
+      drawScene()
     })
     mo.observe(document.documentElement, {
       attributes: true,
@@ -1292,7 +1358,9 @@ export function NowPlayingVisualizer({
       stopPolling()
       ro?.disconnect()
       mo.disconnect()
-      document.removeEventListener('visibilitychange', onVis)
+      document.removeEventListener('visibilitychange', onWakeEvent)
+      window.removeEventListener('focus', onWakeEvent)
+      window.removeEventListener('zuno:android-resumed', onWakeEvent)
     }
   }, [styleVariant, colorMode, intensity, mode, audioEl, demo])
 

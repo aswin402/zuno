@@ -5,6 +5,19 @@ All notable changes to **Zuno** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.40] — 2026-12-14
+
+Fixed visualizer orb drift, stalling, crossfade spectrum fighting, and ceiling saturation so every orb stays crisply locked to the song's beats over long listening sessions.
+
+### Fixed
+- **Visualizer Orb Long-Session Drift & Audio Sync (`src/components/NowPlayingVisualizer.tsx`)**:
+  - Replaced fragile `pollInFlight` lock with sequence-guarded auto-recovering IPC polling (900ms timeout), stale-sample decay (>450ms), and clean wake recovery on `visibilitychange`, `focus`, and `zuno:android-resumed` so native FFT polling can never freeze mid-song.
+  - Replaced unbounded phase counters and per-particle irrational speeds (which caused **Thinking Orb** currents to decohere into noise over time) with exact `2π`-wrapped harmonic phase accumulators driven by real song energy and beat onsets (`beatPulse`).
+  - Boosted beat-onset responsiveness across **Dither Orb**, **Thinking Orb**, **Ripple Dots**, and **ASCII Orb** so kicks, drops, and quiet breaks stay visually synced with the music.
+- **Rust FFT Spectrum Saturation & Crossfade Contention (`crates/zuno-audio/src/spectrum.rs`, `crates/zuno-audio/src/eq.rs`)**:
+  - Added exclusive `active_source_id` ownership on `SharedSpectrum` so an outgoing crossfading track can never overwrite or glitch the active track's FFT telemetry.
+  - Added adaptive loudness headroom (`AGC`) in `SpectrumAnalyzer` and extended `ACTIVE_TTL_MS` to `1500ms` so loud mastered songs keep crisp kick/vocal contrast instead of pinning flat at `1.0`.
+
 ## [0.0.39] — 2026-12-14
 
 Converted **Thinking Orb** and **Ripple Dots** to pure monospace ASCII glyph visualizers and cleaned up **Pixel Matrix** to blend directly with the active theme background.

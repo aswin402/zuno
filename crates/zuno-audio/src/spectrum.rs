@@ -9,9 +9,12 @@ pub const SPECTRUM_BANDS: usize = 24;
 const FFT_N: usize = 1024;
 const FFT_HOP: usize = FFT_N / 2; // 50% overlap Hann STFT for crisp transient response
 /// Active window after the last UI poll; past this duration the audio thread skips all FFT work (0% idle CPU).
-const ACTIVE_TTL_MS: u64 = 650;
-const ATTACK_TAU_SECS: f32 = 0.024;
-const RELEASE_TAU_SECS: f32 = 0.092;
+const ACTIVE_TTL_MS: u64 = 1_500;
+const ATTACK_TAU_SECS: f32 = 0.020;
+const RELEASE_TAU_SECS: f32 = 0.088;
+const AGC_ATTACK_TAU_SECS: f32 = 0.25;
+const AGC_RELEASE_TAU_SECS: f32 = 2.4;
+const AGC_FLOOR: f32 = 0.045;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AudioLevels {
@@ -53,6 +56,7 @@ pub struct SharedSpectrum {
     treble: AtomicU32,
     energy: AtomicU32,
     last_poll_ms: AtomicU64,
+    active_source_id: AtomicU64,
 }
 
 impl Default for SharedSpectrum {
@@ -70,7 +74,19 @@ impl SharedSpectrum {
             treble: AtomicU32::new(0),
             energy: AtomicU32::new(0),
             last_poll_ms: AtomicU64::new(0),
+            active_source_id: AtomicU64::new(0),
         }
+    }
+
+    /// Claim exclusive visualizer ownership for a newly loaded track/stream so a fading-out
+    /// crossfade track never overwrites or glitches the active track's FFT levels.
+    pub fn claim_source_id(&self) -> u64 {
+        self.active_source_id.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    #[inline]
+    pub fn is_active_source(&self, source_id: u64) -> bool {
+        source_id == 0 || self.active_source_id.load(Ordering::Acquire) == source_id
     }
 
     #[inline]
@@ -80,6 +96,13 @@ impl SharedSpectrum {
             return false;
         }
         monotonic_ms().saturating_sub(last) <= ACTIVE_TTL_MS
+    }
+
+    pub fn publish_for(&self, source_id: u64, levels: &AudioLevels) {
+        if !self.is_active_source(source_id) {
+            return;
+        }
+        self.publish(levels);
     }
 
     pub fn publish(&self, levels: &AudioLevels) {
@@ -135,14 +158,22 @@ pub struct SpectrumAnalyzer {
     band_edges: [usize; SPECTRUM_BANDS + 1],
     attack_alpha: f32,
     release_alpha: f32,
+    agc_attack_alpha: f32,
+    agc_release_alpha: f32,
+    running_ref: f32,
     idle_skip_interval: u32,
     smoothed: AudioLevels,
     idle_skip_counter: u32,
     cached_active: bool,
+    source_id: u64,
 }
 
 impl SpectrumAnalyzer {
     pub fn new(sample_rate: f32) -> Self {
+        Self::with_source_id(sample_rate, 0)
+    }
+
+    pub fn with_source_id(sample_rate: f32, source_id: u64) -> Self {
         let fs = sample_rate.max(MIN_SAMPLE_RATE as f32);
         let mut hann = [0.0f32; FFT_N];
         for (i, slot) in hann.iter_mut().enumerate() {
@@ -184,6 +215,8 @@ impl SpectrumAnalyzer {
         let hop_secs = FFT_HOP as f32 / fs;
         let attack_alpha = (1.0 - (-hop_secs / ATTACK_TAU_SECS).exp()).clamp(0.1, 0.95);
         let release_alpha = (1.0 - (-hop_secs / RELEASE_TAU_SECS).exp()).clamp(0.04, 0.85);
+        let agc_attack_alpha = (1.0 - (-hop_secs / AGC_ATTACK_TAU_SECS).exp()).clamp(0.01, 0.45);
+        let agc_release_alpha = (1.0 - (-hop_secs / AGC_RELEASE_TAU_SECS).exp()).clamp(0.001, 0.15);
         let idle_skip_interval = ((fs * 0.005).round() as u32).clamp(64, 1024);
 
         Self {
@@ -199,10 +232,14 @@ impl SpectrumAnalyzer {
             band_edges,
             attack_alpha,
             release_alpha,
+            agc_attack_alpha,
+            agc_release_alpha,
+            running_ref: 0.18,
             idle_skip_interval,
             smoothed: AudioLevels::default(),
             idle_skip_counter: 0,
             cached_active: false,
+            source_id,
         }
     }
 
@@ -210,6 +247,7 @@ impl SpectrumAnalyzer {
         self.ring.fill(0.0);
         self.ring_pos = 0;
         self.hop_count = 0;
+        self.running_ref = 0.18;
         self.smoothed = AudioLevels::default();
     }
 
@@ -217,7 +255,7 @@ impl SpectrumAnalyzer {
     #[inline]
     pub fn push_mono(&mut self, sample: f32, target: &SharedSpectrum) {
         if self.idle_skip_counter == 0 {
-            self.cached_active = target.is_active();
+            self.cached_active = target.is_active() && target.is_active_source(self.source_id);
             self.idle_skip_counter = self.idle_skip_interval;
             if !self.cached_active {
                 self.hop_count = 0;
@@ -247,7 +285,17 @@ impl SpectrumAnalyzer {
             self.im[dst] = 0.0;
         }
         let rms = (sum_sq / FFT_N as f32).sqrt();
-        let raw_energy = (rms * 3.8).tanh().clamp(0.0, 1.0);
+        // Track rolling loudness reference so loud mastered tracks preserve crisp beat contrast
+        // instead of pinning flat at 1.0, while silence still drops cleanly to 0.0.
+        let agc_target = rms.max(AGC_FLOOR);
+        let agc_alpha = if agc_target > self.running_ref {
+            self.agc_attack_alpha
+        } else {
+            self.agc_release_alpha
+        };
+        self.running_ref += (agc_target - self.running_ref) * agc_alpha;
+        let dyn_gain = (0.20 / self.running_ref.max(AGC_FLOOR)).clamp(0.42, 2.2);
+        let raw_energy = ((rms * 2.8 * dyn_gain).tanh()).clamp(0.0, 1.0);
 
         fft_radix2_precomputed(&mut self.re, &mut self.im, &self.tw_re, &self.tw_im);
 
@@ -269,9 +317,9 @@ impl SpectrumAnalyzer {
             }
             let avg = sum / count.max(1.0);
             let blended = peak * 0.65 + avg * 0.35;
-            // Gentle perceptual pink-noise tilt compensation so mids & highs feel lively beside bass
-            let tilt = 1.0 + (b as f32 / SPECTRUM_BANDS as f32) * 2.2;
-            let val = ((blended * 14.0 * tilt).ln_1p() / 2.65).clamp(0.0, 1.0);
+            // Gentle perceptual pink-noise tilt + adaptive headroom so kicks and vocals stay punchy
+            let tilt = 1.0 + (b as f32 / SPECTRUM_BANDS as f32) * 1.85;
+            let val = ((blended * 10.5 * dyn_gain * tilt).ln_1p() / 2.75).clamp(0.0, 1.0);
             raw_bands[b] = val;
         }
 
@@ -285,7 +333,7 @@ impl SpectrumAnalyzer {
                 }
             }
             let mean = s / (hi - lo).max(1) as f32;
-            (mean * 0.55 + peak * 0.45).clamp(0.0, 1.0)
+            (mean * 0.52 + peak * 0.48).clamp(0.0, 1.0)
         };
 
         let bass_end = (SPECTRUM_BANDS * 5 / 24).clamp(1, SPECTRUM_BANDS);
@@ -310,7 +358,7 @@ impl SpectrumAnalyzer {
         self.smoothed.treble = smooth(self.smoothed.treble, raw_treble);
         self.smoothed.energy = smooth(self.smoothed.energy, raw_energy);
 
-        target.publish(&self.smoothed);
+        target.publish_for(self.source_id, &self.smoothed);
     }
 }
 
@@ -392,6 +440,30 @@ mod tests {
             "expected strong treble dominance, got bass={} treble={}",
             treble_levels.bass,
             treble_levels.treble
+        );
+    }
+
+    #[test]
+    fn stale_crossfade_source_cannot_overwrite_active_spectrum() {
+        let shared = SharedSpectrum::new();
+        let _ = shared.snapshot();
+        let old_id = shared.claim_source_id();
+        let new_id = shared.claim_source_id();
+
+        let mut old_analyzer = SpectrumAnalyzer::with_source_id(44_100.0, old_id);
+        let mut new_analyzer = SpectrumAnalyzer::with_source_id(44_100.0, new_id);
+
+        // New track plays treble; old fading-out track plays loud bass
+        for i in 0..4096 {
+            new_analyzer.push_mono((2.0 * PI * 6_000.0 * i as f32 / 44_100.0).sin() * 0.7, &shared);
+            old_analyzer.push_mono((2.0 * PI * 90.0 * i as f32 / 44_100.0).sin() * 0.9, &shared);
+        }
+        let snap = shared.snapshot();
+        assert!(
+            snap.treble > snap.bass * 2.0,
+            "stale fading-out source corrupted active spectrum: bass={} treble={}",
+            snap.bass,
+            snap.treble
         );
     }
 }
